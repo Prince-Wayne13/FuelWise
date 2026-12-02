@@ -1,0 +1,74 @@
+/* Design tokens. Colours are the build brief's palette; petrol is its teal 900. */
+:root {
+  --background: #f5f8f8;
+  --card: #ffffff;
+  --border: #dce5e6;
+  --muted-foreground: #5e6b6e;
+  --foreground: #0f1a1c;
+  --teal-50: #eef7f8;
+  --teal-100: #d6ebed;
+  --teal-200: #aedbdf;
+  --teal-500: #1f9aa8;
+  --teal-700: #146b76;
+  --teal-900: #0b3a41;
+  --petrol: #0b3a41;
+  /* derived from the two ends of the palette, for text and lines on petrol */
+  --petrol-muted: color-mix(in srgb, #f5f8f8 74%, #0b3a41);
+  --petrol-line: color-mix(in srgb, #f5f8f8 22%, #0b3a41);
+  --gold: #f3c969;
+  --has: #3c8b62;  --has-tint: #e4f0e9;  --has-text: #245a3f;
+  --low: #c9923a;  --low-tint: #f6ecd9;  --low-text: #7a5014;
+  --out: #b24b47;  --out-tint: #f4e1df;  --out-text: #8a3330;
+  --unk: #8c979a;  --unk-tint: #eceff0;  --unk-text: #5e6b6e;
+  --ring: var(--teal-700);
+  --font-display-family: "Montserrat", "Segoe UI", system-ui, sans-serif;
+  --font-body-family: "Charter", "Bitstream Charter", "Sitka Text", Cambria, serif;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-foreground: var(--foreground);
+  --color-teal-50: var(--teal-50);
+  --color-teal-100: var(--teal-100);
+  --color-teal-200: var(--teal-200);
+  --color-teal-500: var(--teal-500);
+  --color-teal-700: var(--teal-700);
+  --color-teal-900: var(--teal-900);
+  --color-petrol: var(--petrol);
+  --color-petrol-muted: var(--petrol-muted);
+  --color-petrol-line: var(--petrol-line);
+  --color-gold: var(--gold);
+  --color-has: var(--has);  --color-has-tint: var(--has-tint);  --color-has-text: var(--has-text);
+  --color-low: var(--low);  --color-low-tint: var(--low-tint);  --color-low-text: var(--low-text);
+  --color-out: var(--out);  --color-out-tint: var(--out-tint);  --color-out-text: var(--out-text);
+  --color-unk: var(--unk);  --color-unk-tint: var(--unk-tint);  --color-unk-text: var(--unk-text);
+  --color-ring: var(--ring);
+
+  /* sharp everywhere */
+  --radius-*: initial;
+  --radius-ctl: 8px;
+  --radius-card: 12px;
+  --shadow-*: initial;
+  --shadow-float: 0 8px 28px rgb(15 26 28 / 0.18);
+
+  --font-*: initial;
+  --font-display: var(--font-display-family);
+  --font-body: var(--font-body-family);
+
+  --text-*: initial;
+  --text-small: 13px;      --text-small--line-height: 1.45;
+  --text-body: 16px;       --text-body--line-height: 1.55;
+  --text-sub: 18px;        --text-sub--line-height: 1.3;
+  --text-heading: 24px;    --text-heading--line-height: 1.2;
+  --text-section: clamp(24px, 3vw, 36px);   --text-section--line-height: 1.1;
+  --text-title: clamp(32px, 4.4vw + 14px, 64px); --text-title--line-height: 1;
+  --text-hero: clamp(40px, 6vw + 24px, 96px); --text-hero--line-height: 0.98;
+  --text-figure: 32px;     --text-figure--line-height: 1;
+  --text-board: 40px;      --text-board--line-height: 1;
+}
