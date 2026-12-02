@@ -1,0 +1,1013 @@
+diff --git a/mock/handler.ts b/mock/handler.ts
+index f0d2129..00eb548 100644
+--- a/mock/handler.ts
++++ b/mock/handler.ts
+@@ -1,47 +1,45 @@
+ /* Mock backend as one function: Request in, Response out.
+    Runs behind Vite (dev, preview), as a stand-alone server, or inside the page. */
+ import { FUELS, LIMITS, STATUSES, type DriverReport, type PumpPatch, type Snapshot, type Station, type StatusPost } from "../shared/contract.ts"
+-import { PRICES, seedStations } from "./seed.ts"
++import { blankStation, PRICES } from "./seed.ts"
+ 
+-export type MockOptions = { now?: () => number; latencyMs?: number }
++/** Lets the in-page demo keep posts between visits. The stand-alone server leaves it out. */
++export type Persist = { load: () => State | null; save: (s: State) => void }
++export type State = { stations: Station[]; touched: [string, number][]; changed: number; alert: Snapshot["alert"] }
++export type MockOptions = { now?: () => number; latencyMs?: number; persist?: Persist }
+ 
+-export function createMockApi({ now = Date.now, latencyMs = 250 }: MockOptions = {}) {
+-  const started = now()
+-  let stations = seedStations()
++export function createMockApi({ now = Date.now, latencyMs = 250, persist }: MockOptions = {}) {
++  const saved = persist?.load() ?? null
++  /* Only stations that have had a post live here. The list of real stations comes from Google Places. */
++  let stations: Station[] = saved?.stations ?? []
+   /** time of the last write per station, so a fresh post reads "0 min ago" */
+-  const touched = new Map<string, number>()
+-  let changed = 2
+-  let alert: Snapshot["alert"] = { stationId: "market", title: "Market Street is now Low", line: "Posted by the station." }
++  const touched = new Map<string, number>(saved?.touched ?? [])
++  let changed = saved?.changed ?? 0
++  let alert: Snapshot["alert"] = saved?.alert ?? null
++  const keep = () => persist?.save({ stations, touched: [...touched], changed, alert })
+ 
+   const minutesSince = (t: number) => Math.floor((now() - t) / 60_000)
+ 
+-  /** Queues drift by a few cars over time so the screen behaves like live data. */
+-  function live(s: Station, i: number): Station {
++  function live(s: Station): Station {
+     const t = touched.get(s.id)
+-    const age = t ? minutesSince(t) : s.updatedMin + minutesSince(started)
+-    const tick = Math.floor((now() - started) / 30_000)
+-    const drift = tick === 0 || s.queue.cars === null ? 0 : Math.round(Math.sin((tick + i * 3) / 2) * 3)
+-    return {
+-      ...s,
+-      updatedMin: age,
+-      queue: { ...s.queue, updatedMin: tick === 0 ? s.queue.updatedMin : 0, cars: s.queue.cars === null ? null : Math.max(0, s.queue.cars + drift) },
+-    }
++    return { ...s, updatedMin: t ? minutesSince(t) : s.updatedMin }
+   }
+ 
+   function snapshot(): Snapshot {
+-    const list = stations.map(live)
+     return {
+-      stations: list,
+-      nearby: { pct: 84, phones: list.reduce((n, s) => n + s.queue.phones, 0), updatedMin: Math.min(...list.map((s) => s.queue.updatedMin)) },
+-      alert, changedNearby: changed, prices: PRICES, managerStationId: "lakeshore",
++      stations: stations.map(live),
++      nearby: { pct: null, phones: 0, updatedMin: 0 },
++      alert, changedNearby: changed, prices: PRICES, managerStationId: null,
+     }
+   }
+ 
+   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+   const bad = (message: string, status = 400) => json({ error: message }, status)
+-  const update = (id: string, fn: (s: Station) => Station) => {
+-    stations = stations.map((s) => (s.id === id ? fn(s) : s))
+-    touched.set(id, now())
++  /** Applies a change. A station seen for the first time is added only when its write is valid. */
++  const update = (base: Station, fn: (s: Station) => Station) => {
++    stations = stations.some((s) => s.id === base.id) ? stations.map((s) => (s.id === base.id ? fn(s) : s)) : [...stations, fn(base)]
++    touched.set(base.id, now())
++    keep()
+     return json(snapshot())
+   }
+ 
+@@ -61,7 +59,7 @@ export function createMockApi({ now = Date.now, latencyMs = 250 }: MockOptions =
+ 
+     if (request.method === "POST" && path === "/reports") {
+       const r = body as DriverReport
+-      if (!stations.some((s) => s.id === r.stationId)) return bad("Unknown station", 404)
++      if (typeof r.stationId !== "string" || !/^[\w-]+$/.test(r.stationId)) return bad("Unknown station", 404)
+       if (!["yes", "no", "rationed"].includes(r.outcome)) return bad("Unknown outcome")
+       return json({ ok: true }, 201)
+     }
+@@ -69,9 +67,13 @@ export function createMockApi({ now = Date.now, latencyMs = 250 }: MockOptions =
+     const m = path.match(/^\/stations\/([\w-]+)(?:\/(status|delivery|pumps\/([\w-]+)))?$/)
+     if (!m) return bad("Not found", 404)
+     const [, id, action, pumpId] = m
+-    const station = stations.find((s) => s.id === id)
+-    if (!station) return bad("Unknown station", 404)
+-    if (request.method === "GET" && !action) return json(live(station, stations.indexOf(station)))
++    if (request.method === "GET" && !action) {
++      const known = stations.find((s) => s.id === id)
++      return known ? json(live(known)) : bad("Unknown station", 404)
++    }
++    /* A real backend must tie the id to a station that exists. Here a station is made the first time it is written to. */
++    const named = (body as { name?: unknown } | null)?.name
++    const station = stations.find((s) => s.id === id) ?? blankStation(id, typeof named === "string" ? named.slice(0, 80) : "This station")
+ 
+     /* A real backend must check that the caller manages this station before any write. */
+     if (request.method === "POST" && action === "status") {
+@@ -80,7 +82,7 @@ export function createMockApi({ now = Date.now, latencyMs = 250 }: MockOptions =
+       changed += 1
+       const label = { has: "Has fuel", low: "Low", out: "Out", unknown: "Unknown" }[p.status]
+       alert = { stationId: id, title: `${station.name.replace(/ Station$/, "")} is now ${label}`, line: "Posted by the station." }
+-      return update(id, (s) => {
++      return update(station, (s) => {
+         const fuels = s.fuels.map((f) => (f.type === p.fuel ? { ...f, status: p.status } : f))
+         // station headline: petrol first, since most drivers here queue for it
+         const status = fuels.find((f) => f.type === "petrol")!.status
+@@ -88,11 +90,11 @@ export function createMockApi({ now = Date.now, latencyMs = 250 }: MockOptions =
+         return { ...s, fuels, status, rationLitres: p.limit, chance: { pct, why: [`Station posted “${label}” just now`] } }
+       })
+     }
+-    if (request.method === "POST" && action === "delivery") return update(id, (s) => ({ ...s, lastDelivery: { when: "Just now", source: "Station post" } }))
++    if (request.method === "POST" && action === "delivery") return update(station, (s) => ({ ...s, lastDelivery: { when: "Just now", source: "Station post" } }))
+     if (request.method === "PATCH" && pumpId) {
+       const p = body as PumpPatch
+       if (typeof p.open !== "boolean" || !station.pumps.some((x) => x.id === pumpId)) return bad("Invalid pump change")
+-      return update(id, (s) => ({ ...s, pumps: s.pumps.map((x) => (x.id === pumpId ? { ...x, open: p.open } : x)) }))
++      return update(station, (s) => ({ ...s, pumps: s.pumps.map((x) => (x.id === pumpId ? { ...x, open: p.open } : x)) }))
+     }
+     return bad("Method not allowed", 405)
+   }
+diff --git a/mock/seed.ts b/mock/seed.ts
+index 06a2ce0..0c30797 100644
+--- a/mock/seed.ts
++++ b/mock/seed.ts
+@@ -1,76 +1,15 @@
+-/* DEMO DATA. Station names, positions, statuses, queues and prices are invented.
+-   Positions are plausible spots around Blantyre and Limbe, not real forecourts. */
+-import type { FuelType, LatLng, Station, Status } from "../shared/contract.ts"
++/* DEMO DATA. Only the fuel prices are invented. Stations come from Google Places in the app,
++   and a station only gets a status here once its manager posts one. */
++import type { FuelType, Station } from "../shared/contract.ts"
+ 
+-type Seed = {
+-  id: string; name: string; area: string; at: [number, number]; status: Status; updated: number
+-  diesel?: Status; cars: number | null; phones: number; pct: number | null; road: string
+-  /** direction of the queue from the pump, in degrees (0 = north) */
+-  heading: number; limit?: number; open?: boolean; why: string[]
+-  next?: [string, string]; last?: [string, string]
+-}
+-
+-const SEEDS: Seed[] = [
+-  { id: "lakeshore", name: "Lakeshore Road Station", area: "Blantyre", at: [-15.7792, 35.0121], status: "has", updated: 12, diesel: "has", cars: 18, phones: 23, pct: 82, road: "Lakeshore Road, northbound", heading: 20, limit: 30,
+-    why: ["Station posted “Has fuel” recently", "Queue is moving steadily", "4 of 5 recent drivers got fuel"], next: ["Thursday morning", "Station post"], last: ["Today, 05:40", "Station post"] },
+-  { id: "market", name: "Market Street Station", area: "Blantyre", at: [-15.7901, 34.9987], status: "low", updated: 4, diesel: "out", cars: 34, phones: 11, pct: 48, road: "Market Street, from the roundabout", heading: 255, limit: 20,
+-    why: ["Station posted “Low” recently", "Queue is long for the stock last posted", "2 of 4 recent drivers got fuel"], last: ["Sunday, 14:10", "Driver report"] },
+-  { id: "ginnery", name: "Ginnery Corner Station", area: "Ginnery Corner", at: [-15.7984, 35.0233], status: "unknown", updated: 47, cars: 6, phones: 2, pct: null, road: "Approach from the east", heading: 95,
+-    why: ["No recent station post", "Too few phones nearby"] },
+-  { id: "limbe", name: "Limbe Market Station", area: "Limbe", at: [-15.8137, 35.0541], status: "out", updated: 22, diesel: "out", cars: 9, phones: 7, pct: 8, road: "Main road, westbound", heading: 285, open: false,
+-    why: ["Station posted “Out”", "No delivery reported today"], next: ["Tomorrow, time not confirmed", "Station post"], last: ["Saturday, 09:00", "Station post"] },
+-  { id: "naperi", name: "Naperi Junction Station", area: "Naperi", at: [-15.8032, 35.0098], status: "has", updated: 8, diesel: "low", cars: 27, phones: 19, pct: 74, road: "Junction approach, southbound", heading: 195,
+-    why: ["Station posted “Has fuel” recently", "Delivery reported this morning"], last: ["Today, 07:15", "Driver report"] },
+-  { id: "chichiri", name: "Chichiri Hill Station", area: "Chichiri", at: [-15.8006, 35.0312], status: "has", updated: 16, diesel: "has", cars: 41, phones: 31, pct: 69, road: "Hill road, eastbound", heading: 70, limit: 20,
+-    why: ["Station posted “Has fuel” recently", "Long queue may use up today’s stock"], next: ["Friday", "Station post"], last: ["Yesterday, 18:30", "Station post"] },
+-  { id: "ndirande", name: "Ndirande Gate Station", area: "Ndirande", at: [-15.7668, 35.0352], status: "low", updated: 19, diesel: "low", cars: 22, phones: 9, pct: 41, road: "Gate road, northbound", heading: 340, limit: 20,
+-    why: ["Station posted “Low”", "1 of 3 recent drivers got fuel"], last: ["Monday, 11:00", "Station post"] },
+-  { id: "chitawira", name: "Chitawira Station", area: "Chitawira", at: [-15.8091, 35.0171], status: "unknown", updated: 96, cars: null, phones: 0, pct: null, road: "Approach from the west", heading: 265,
+-    why: ["No station post for over an hour", "No phones counted nearby"] },
+-  { id: "kanjedza", name: "Kanjedza Road Station", area: "Kanjedza", at: [-15.8109, 35.0432], status: "has", updated: 5, diesel: "out", cars: 12, phones: 16, pct: 88, road: "Kanjedza Road, southbound", heading: 170,
+-    why: ["Station posted “Has fuel” recently", "Short, moving queue", "5 of 5 recent drivers got fuel"], last: ["Today, 11:05", "Station post"] },
+-  { id: "soche", name: "Soche East Station", area: "Soche", at: [-15.8227, 35.0262], status: "out", updated: 55, diesel: "has", cars: 3, phones: 6, pct: 12, road: "Approach from the south", heading: 200,
+-    why: ["Petrol posted “Out”", "Diesel only"], next: ["Not confirmed", "Station post"] },
+-  { id: "makata", name: "Makata Road Station", area: "Makata", at: [-15.7942, 35.0017], status: "low", updated: 27, diesel: "has", cars: 15, phones: 13, pct: 55, road: "Makata Road, westbound", heading: 280,
+-    why: ["Station posted “Low”", "Queue is short"], last: ["Yesterday, 16:00", "Station post"] },
+-  { id: "maselema", name: "Maselema Station", area: "Maselema", at: [-15.8071, 35.0388], status: "has", updated: 33, diesel: "has", cars: 24, phones: 4, pct: 66, road: "Approach from the north", heading: 10,
+-    why: ["Station posted “Has fuel”", "Only 4 phones nearby"], last: ["Today, 06:20", "Station post"] },
+-]
+-
+-/** A gently bending line that starts at the pump and runs along the approach. */
+-function corridor([lat, lng]: [number, number], heading: number): LatLng[] {
+-  const out: LatLng[] = [{ lat, lng }]
+-  let a = lat, b = lng
+-  for (const [metres, turn] of [[90, 0], [90, 8], [90, -6], [100, 12]]) {
+-    const r = ((heading + turn) * Math.PI) / 180
+-    a += (Math.cos(r) * metres) / 111_320
+-    b += (Math.sin(r) * metres) / (111_320 * Math.cos((lat * Math.PI) / 180))
+-    out.push({ lat: +a.toFixed(6), lng: +b.toFixed(6) })
+-  }
+-  return out
+-}
+-
+-export function seedStations(): Station[] {
+-  return SEEDS.map((s) => {
+-    const fuels: { type: FuelType; status: Status }[] = [{ type: "petrol", status: s.status }, { type: "diesel", status: s.diesel ?? s.status }]
+-    const open = s.open ?? true
+-    const wait: [number, number] | null = s.cars === null || s.status === "out" ? null : [Math.max(5, Math.round((s.cars * 1.1) / 5) * 5), Math.max(10, Math.round((s.cars * 1.6) / 5) * 5)]
+-    return {
+-      id: s.id, name: s.name, area: s.area, lat: s.at[0], lng: s.at[1], status: s.status, updatedMin: s.updated, fuels,
+-      pumps: [
+-        { id: "p1", name: "Pump 1", type: "petrol", open: open && s.status !== "out" },
+-        { id: "p2", name: "Pump 2", type: "petrol", open: open && s.status === "has" },
+-        { id: "p3", name: "Pump 3", type: "diesel", open: false },
+-      ],
+-      queue: { cars: s.cars, waitMin: wait, phones: s.phones, updatedMin: Math.min(s.updated, 6), road: s.road, corridor: corridor(s.at, s.heading) },
+-      chance: { pct: s.pct, why: s.why },
+-      nextDelivery: s.next ? { when: s.next[0], source: s.next[1] } : null,
+-      lastDelivery: s.last ? { when: s.last[0], source: s.last[1] } : null,
+-      rationLitres: s.limit ?? null, hours: "06:00–20:00", openNow: open,
+-      busyHint: s.phones < 5 ? "Not enough visits yet to say" : "Usually busy 07:00–09:00",
+-    }
+-  })
+-}
+-
+-/* Placeholder prices in MK per litre. NOT real MERA prices. */
+ export const PRICES: Record<FuelType, number> = { petrol: 1000, diesel: 1200 }
++
++/** What the demo API remembers about a station before anything is known. The app fills in name and place from Google. */
++export const blankStation = (id: string, name: string): Station => ({
++  id, name, area: "Blantyre", lat: 0, lng: 0, status: "unknown", updatedMin: 0,
++  fuels: [{ type: "petrol", status: "unknown" }, { type: "diesel", status: "unknown" }],
++  pumps: [{ id: "p1", name: "Pump 1", type: "petrol", open: true }, { id: "p2", name: "Pump 2", type: "diesel", open: true }],
++  queue: { cars: null, waitMin: null, phones: 0, updatedMin: 0, road: "", corridor: [] },
++  chance: { pct: null, why: ["No recent station post"] },
++  nextDelivery: null, lastDelivery: null, rationLitres: null, hours: "", openNow: null, busyHint: "",
++})
+diff --git a/shared/contract.ts b/shared/contract.ts
+index 10b4f5d..a93d583 100644
+--- a/shared/contract.ts
++++ b/shared/contract.ts
+@@ -34,7 +34,8 @@ export type Station = LatLng & {
+   lastDelivery: SupplyEvent | null
+   rationLitres: number | null
+   hours: string
+-  openNow: boolean
++  /** null when Google does not list opening hours */
++  openNow: boolean | null
+   busyHint: string
+ }
+ 
+@@ -49,7 +50,7 @@ export type Snapshot = {
+ }
+ 
+ /* POST /stations/:id/status */
+-export type StatusPost = { fuel: FuelType; status: Status; limit: number | null }
++export type StatusPost = { fuel: FuelType; status: Status; limit: number | null; /** used only to word the alert */ name?: string }
+ /* PATCH /stations/:id/pumps/:pumpId */
+ export type PumpPatch = { open: boolean }
+ /* POST /reports */
+diff --git a/src/components/footer.tsx b/src/components/footer.tsx
+index 930a368..2e469d5 100644
+--- a/src/components/footer.tsx
++++ b/src/components/footer.tsx
+@@ -9,7 +9,7 @@ export function Footer() {
+         <div><IconFuel size={32} className="text-teal-500" /><p className="display mt-4 text-heading">Skip the wasted trip.</p><p className="mt-2 text-muted-foreground">Check first. Then drive.</p></div>
+         <nav aria-label="Footer, drivers"><h2 className="mb-1 text-small text-muted-foreground">Drivers</h2><ul>{NAV.links.map((l) => <li key={l.label}><a className={link} href={l.href}>{l.label}</a></li>)}</ul></nav>
+         <nav aria-label="Footer, stations"><h2 className="mb-1 text-small text-muted-foreground">Station managers</h2><ul><li><a className={link} href="#/manager">Post status</a></li></ul></nav>
+-        <p className="text-small text-muted-foreground md:col-span-3">© 2026 Fuelwise. Prices and stations shown are demo data.</p>
++        <p className="text-small text-muted-foreground md:col-span-3">© 2026 Fuelwise. Stations come from Google Maps. Prices and posts are demo data.</p>
+       </div>
+     </footer>
+   )
+diff --git a/src/components/station.tsx b/src/components/station.tsx
+index abc36a1..9a45082 100644
+--- a/src/components/station.tsx
++++ b/src/components/station.tsx
+@@ -6,7 +6,7 @@ import type { Placed } from "../lib/geo"
+ import { IconDirections } from "./icons"
+ import { StatusTag } from "./ui"
+ 
+-export const meta = (s: Placed) => `${s.away}. Updated ${ago(s.updatedMin)}`
++export const meta = (s: Placed) => `${s.away}. ${s.updatedMin < 0 ? "No station post yet" : `Updated ${ago(s.updatedMin)}`}`
+ 
+ export const Directions = ({ station, className }: { station: Placed; className?: string }) => (
+   <a href={directionsUrl(station)} target="_blank" rel="noreferrer" aria-label={`Directions to ${station.name}`}
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index 221fe5e..62ae7f1 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -1,14 +1,34 @@
+ /* The only file that talks to the backend. Shapes: shared/contract.ts. */
+ import { useCallback, useEffect, useSyncExternalStore } from "react"
+ import type { DriverReport, LatLng, Snapshot, StatusPost } from "../../shared/contract.ts"
++import { loadStations, PlacesError } from "./places"
+ import { useRoute } from "./router"
+ 
+ const BASE = import.meta.env.VITE_API_URL || "/api/v1"
+-const CACHE = "fuelwise:last-known"
++const CACHE = "fuelwise:last-known:v2"
+ const POLL_MS = 30_000
+ 
+ let inline: Promise<(r: Request) => Promise<Response>> | undefined
+ 
++/* The in-page demo API remembers posts on this device, so they survive a reload. */
++const DEMO = "fuelwise:demo-api"
++const loadDemo = () => { try { return JSON.parse(localStorage.getItem(DEMO) ?? "null") } catch { return null } }
++const saveDemo = (state: unknown) => { try { localStorage.setItem(DEMO, JSON.stringify(state)) } catch { /* storage can be unavailable */ } }
++
++/** The stations are Google's. The API only adds what a station manager has posted about them. */
++const STATUS_FIELDS = ["status", "updatedMin", "fuels", "pumps", "rationLitres", "chance", "queue", "nextDelivery", "lastDelivery"] as const
++function combine(api: Snapshot, real: Snapshot["stations"]): Snapshot {
++  const posted = new Map(api.stations.map((s) => [s.id, s]))
++  const stations = real.map((r) => {
++    const p = posted.get(r.id)
++    if (!p) return r
++    const merged: Record<string, unknown> = { ...r }
++    for (const k of STATUS_FIELDS) merged[k] = p[k]
++    return merged as typeof r
++  })
++  return { ...api, stations }
++}
++
+ async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+   const init: RequestInit = { method, body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? undefined : { "content-type": "application/json" } }
+   let res: Response
+@@ -16,7 +36,7 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
+     /* No real server is set (Vercel, single-file preview, any static host), so the demo API runs in the page.
+        Before this, only the local dev server answered /api/v1, which is why a deployed site said
+        "Couldn't load stations". */
+-    inline ??= import("../../mock/handler.ts").then((m) => m.createMockApi())
++    inline ??= import("../../mock/handler.ts").then((m) => m.createMockApi({ persist: { load: loadDemo, save: saveDemo } }))
+     res = await (await inline)(new Request(`http://mock/api/v1${path}`, init))
+   } else {
+     res = await fetch(BASE + path, { ...init, signal: AbortSignal.timeout(10_000) })
+@@ -25,14 +45,14 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
+   return res.json() as Promise<T>
+ }
+ 
+-type Store = { data: Snapshot | null; failed: boolean; stale: boolean }
+-let store: Store = { data: null, failed: false, stale: false }
++type Store = { data: Snapshot | null; failed: boolean; stale: boolean; reason: string | null }
++let store: Store = { data: null, failed: false, stale: false, reason: null }
+ const listeners = new Set<() => void>()
+ const set = (next: Partial<Store>) => { store = { ...store, ...next }; listeners.forEach((l) => l()) }
+ const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
+ 
+ const save = (data: Snapshot) => {
+-  set({ data, failed: false, stale: false })
++  set({ data, failed: false, stale: false, reason: null })
+   try { localStorage.setItem(CACHE, JSON.stringify(data)) } catch { /* storage can be unavailable */ }
+ }
+ 
+@@ -41,22 +61,23 @@ let sequence = 0
+ export async function refresh() {
+   const mine = ++sequence
+   try {
+-    const data = await request<Snapshot>("/snapshot")
+-    if (mine === sequence) save(data)
+-  } catch {
++    const [api, real] = await Promise.all([request<Snapshot>("/snapshot"), loadStations()])
++    if (mine === sequence) save(combine(api, real))
++  } catch (e) {
+     if (mine !== sequence) return
++    const reason = e instanceof PlacesError ? e.message : null
+     let cached: Snapshot | null = store.data
+     try { cached ??= JSON.parse(localStorage.getItem(CACHE) ?? "null") } catch { /* ignore bad cache */ }
+-    set(cached?.stations ? { data: cached, stale: true, failed: false } : { failed: true })
++    set(cached?.stations?.length ? { data: cached, stale: true, failed: false, reason } : { failed: true, reason })
+   }
+ }
+ 
+ async function write(path: string, method: string, body?: unknown) {
+-  const data = await request<Snapshot>(path, method, body)
++  const [api, real] = await Promise.all([request<Snapshot>(path, method, body), loadStations()])
+   sequence++
+-  save(data)
++  save(combine(api, real))
+ }
+-export const postStatus = (id: string, post: StatusPost) => write(`/stations/${id}/status`, "POST", post)
++export const postStatus = (id: string, post: StatusPost) => write(`/stations/${id}/status`, "POST", { ...post, name: store.data?.stations.find((s) => s.id === id)?.name })
+ export const postDelivery = (id: string) => write(`/stations/${id}/delivery`, "POST", {})
+ export const setPump = (id: string, pump: string, open: boolean) => write(`/stations/${id}/pumps/${pump}`, "PATCH", { open })
+ export const sendReport = (report: DriverReport) => request<{ ok: boolean }>("/reports", "POST", report)
+@@ -67,7 +88,7 @@ let polling = 0
+ /** One hook for every screen. `?state=` forces a state for review. */
+ export function useSnapshot() {
+   const forced = useRoute().query.get("state") as ViewState | null
+-  const { data, failed, stale } = useSyncExternalStore(subscribe, () => store)
++  const { data, failed, stale, reason } = useSyncExternalStore(subscribe, () => store)
+ 
+   useEffect(() => {
+     void refresh()
+@@ -76,9 +97,9 @@ export function useSnapshot() {
+     return () => { if (--polling === 0) window.clearInterval(pollTimer) }
+   }, [])
+ 
+-  const retry = useCallback(() => { set({ failed: false }); return refresh() }, [])
++  const retry = useCallback(() => { set({ failed: false, reason: null }); return refresh() }, [])
+   const state: ViewState = forced ?? (failed ? "error" : !data ? "loading" : data.stations.length === 0 ? "empty" : "ready")
+-  return { state, data, stale, retry }
++  return { state, data, stale, retry, reason }
+ }
+ let pollTimer = 0
+ 
+diff --git a/src/lib/filters.ts b/src/lib/filters.ts
+index cf1a771..e45ab59 100644
+--- a/src/lib/filters.ts
++++ b/src/lib/filters.ts
+@@ -7,7 +7,7 @@ const sells = (s: Station, fuel: "petrol" | "diesel") => s.fuels.some((f) => f.t
+ export const FILTERS: { id: FilterId; label: string; test: (s: Station) => boolean }[] = [
+   { id: "petrol", label: "Petrol", test: (s) => sells(s, "petrol") },
+   { id: "diesel", label: "Diesel", test: (s) => sells(s, "diesel") },
+-  { id: "open", label: "Open now", test: (s) => s.openNow },
++  { id: "open", label: "Open now", test: (s) => s.openNow === true },
+   { id: "short", label: "Short queue", test: (s) => s.queue.phones >= MIN_PHONES && s.queue.cars !== null && s.queue.cars <= 20 },
+ ]
+ export const applyFilters = <T extends Station>(list: T[], on: FilterId[]) => list.filter((s) => FILTERS.every((f) => !on.includes(f.id) || f.test(s)))
+diff --git a/src/lib/geo.ts b/src/lib/geo.ts
+index f35996d..eb52e8d 100644
+--- a/src/lib/geo.ts
++++ b/src/lib/geo.ts
+@@ -1,10 +1,10 @@
+ import { useSyncExternalStore } from "react"
+ import type { LatLng, Station } from "../../shared/contract.ts"
+ 
+-/** Build brief: Blantyre centre, zoom about 12, bounds around Blantyre and Limbe. */
++/** Blantyre means the whole district (city, Limbe and the villages around), not just the centre. */
+ export const CENTRE: LatLng = { lat: -15.7861, lng: 35.0058 }
+-export const ZOOM = 12
+-export const BOUNDS = { north: -15.72, south: -15.87, east: 35.11, west: 34.94 }
++export const ZOOM = 11
++export const BOUNDS = { north: -15.55, south: -16.05, east: 35.25, west: 34.85 }
+ 
+ export function distanceKm(a: LatLng, b: LatLng) {
+   const rad = Math.PI / 180
+diff --git a/src/lib/me.ts b/src/lib/me.ts
+index 7be992a..eb2d9e0 100644
+--- a/src/lib/me.ts
++++ b/src/lib/me.ts
+@@ -3,9 +3,9 @@
+ import { useSyncExternalStore } from "react"
+ import type { FuelType } from "../../shared/contract.ts"
+ 
+-export type Me = { name: string; fuel: FuelType | null; watching: string[] }
++export type Me = { name: string; fuel: FuelType | null; watching: string[]; manages: string | null }
+ const KEY = "fuelwise:me"
+-const EMPTY: Me = { name: "", fuel: null, watching: [] }
++const EMPTY: Me = { name: "", fuel: null, watching: [], manages: null }
+ 
+ function read(): Me {
+   try {
+@@ -15,6 +15,7 @@ function read(): Me {
+         name: typeof v.name === "string" ? v.name.slice(0, 40) : "",
+         fuel: v.fuel === "petrol" || v.fuel === "diesel" ? v.fuel : null,
+         watching: Array.isArray(v.watching) ? v.watching.filter((x: unknown) => typeof x === "string").slice(0, 50) : [],
++        manages: typeof v.manages === "string" ? v.manages : null,
+       }
+     }
+   } catch { /* storage can be unavailable or hold something unexpected */ }
+diff --git a/src/lib/places.ts b/src/lib/places.ts
+new file mode 100644
+index 0000000..0ef2394
+--- /dev/null
++++ b/src/lib/places.ts
+@@ -0,0 +1,132 @@
++/* The list of stations comes from Google Places (the fuel stations on Google Maps), across the whole Blantyre district.
++   Nothing here is typed in by hand. The answer is kept on the device for 12 hours so each visit does not cost a new search. */
++import type { Station } from "../../shared/contract.ts"
++import { mapsConfig } from "../map/loader"
++import { BOUNDS } from "./geo"
++
++export class PlacesError extends Error {}
++
++const CACHE = "fuelwise:places:v1"
++const FRESH_MS = 12 * 3600_000
++const PAGE = 20
++const MAX_PAGES = 3 // Google gives at most 60 results per search
++const MAX_SPLIT = 3
++
++type Rect = { south: number; west: number; north: number; east: number }
++type Raw = {
++  id: string
++  displayName?: { text?: string }
++  location?: { latitude: number; longitude: number }
++  shortFormattedAddress?: string
++  businessStatus?: string
++  regularOpeningHours?: { openNow?: boolean; weekdayDescriptions?: string[] }
++}
++
++const FIELDS = ["places.id", "places.displayName", "places.location", "places.shortFormattedAddress", "places.businessStatus", "places.regularOpeningHours", "nextPageToken"].join(",")
++
++async function search(rect: Rect, key: string, pageToken?: string): Promise<{ places: Raw[]; next?: string }> {
++  let res: Response
++  try {
++    res = await fetch("https://places.googleapis.com/v1/places:searchText", {
++      method: "POST",
++      headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": FIELDS },
++      body: JSON.stringify({
++        textQuery: "petrol station", includedType: "gas_station", strictTypeFiltering: true, regionCode: "MW", languageCode: "en",
++        pageSize: PAGE, pageToken,
++        locationRestriction: { rectangle: { low: { latitude: rect.south, longitude: rect.west }, high: { latitude: rect.north, longitude: rect.east } } },
++      }),
++      signal: AbortSignal.timeout(15_000),
++    })
++  } catch {
++    throw new PlacesError("Couldn’t reach Google. Check your connection.")
++  }
++  if (res.status === 403 || res.status === 400 || res.status === 401) {
++    throw new PlacesError("Google refused the map key. Turn on Places API (New) and allow this website in the key’s settings.")
++  }
++  if (!res.ok) throw new PlacesError(`Google could not list stations (${res.status}). Try again soon.`)
++  const body = (await res.json()) as { places?: Raw[]; nextPageToken?: string }
++  return { places: body.places ?? [], next: body.nextPageToken }
++}
++
++/** Searches one box. A box that fills up (60 results) is cut into four and each part is searched again. */
++async function searchBox(rect: Rect, key: string, depth: number, found: Map<string, Raw>): Promise<void> {
++  let token: string | undefined
++  let count = 0
++  for (let page = 0; page < MAX_PAGES; page++) {
++    const { places, next } = await search(rect, key, token)
++    for (const p of places) found.set(p.id, p)
++    count += places.length
++    token = next
++    if (!token) break
++  }
++  if (count >= PAGE * MAX_PAGES && depth < MAX_SPLIT) {
++    const midLat = (rect.north + rect.south) / 2, midLng = (rect.east + rect.west) / 2
++    await Promise.all([
++      { south: midLat, north: rect.north, west: rect.west, east: midLng }, { south: midLat, north: rect.north, west: midLng, east: rect.east },
++      { south: rect.south, north: midLat, west: rect.west, east: midLng }, { south: rect.south, north: midLat, west: midLng, east: rect.east },
++    ].map((r) => searchBox(r, key, depth + 1, found)))
++  }
++}
++
++/** Google lists weekdays Monday first. Show today's line without the day name. */
++function todayHours(days: string[] | undefined): string {
++  const line = days?.[(new Date().getDay() + 6) % 7]
++  return line ? line.slice(line.indexOf(":") + 1).trim() : "Not listed on Google"
++}
++
++export const toStation = (p: Raw): Station => ({
++  id: p.id,
++  name: p.displayName?.text ?? "Fuel station",
++  area: p.shortFormattedAddress ?? "Blantyre district",
++  lat: p.location!.latitude, lng: p.location!.longitude,
++  /* Google knows where a station is, not whether it has fuel. Until its manager posts, it stays unknown. */
++  status: "unknown", updatedMin: -1,
++  fuels: [{ type: "petrol", status: "unknown" }, { type: "diesel", status: "unknown" }],
++  pumps: [],
++  queue: { cars: null, waitMin: null, phones: 0, updatedMin: 0, road: "", corridor: [] },
++  chance: { pct: null, why: ["No station post yet", "Too few phones nearby"] },
++  nextDelivery: null, lastDelivery: null, rationLitres: null,
++  hours: todayHours(p.regularOpeningHours?.weekdayDescriptions),
++  openNow: p.regularOpeningHours?.openNow ?? null,
++  busyHint: "Not enough reports yet",
++})
++
++const inside = (s: Station) => s.lat <= BOUNDS.north && s.lat >= BOUNDS.south && s.lng <= BOUNDS.east && s.lng >= BOUNDS.west
++
++function readCache(): { at: number; key: string; stations: Station[] } | null {
++  try {
++    const v = JSON.parse(localStorage.getItem(CACHE) ?? "null")
++    return v && Array.isArray(v.stations) && typeof v.at === "number" ? v : null
++  } catch { return null }
++}
++
++let pending: Promise<Station[]> | undefined
++
++/** The stations of the district. Reuses a fresh saved copy; falls back to an old copy if Google cannot be reached. */
++export function loadStations(): Promise<Station[]> {
++  if (pending) return pending
++  const config = mapsConfig()
++  const cached = readCache()
++  if (!config) {
++    if (cached?.stations.length) return Promise.resolve(cached.stations)
++    return Promise.reject(new PlacesError("Stations come from Google Maps. Open the Map page and choose Connect to add a key."))
++  }
++  if (cached && cached.key === config.key.slice(-6) && Date.now() - cached.at < FRESH_MS && cached.stations.length) return Promise.resolve(cached.stations)
++
++  pending = (async () => {
++    const found = new Map<string, Raw>()
++    await searchBox(BOUNDS, config.key, 0, found)
++    const stations = [...found.values()]
++      .filter((p) => p.location && p.businessStatus !== "CLOSED_PERMANENTLY")
++      .map(toStation).filter(inside)
++      .sort((a, b) => a.name.localeCompare(b.name))
++    if (!stations.length) throw new PlacesError("Google found no fuel stations in the district.")
++    try { localStorage.setItem(CACHE, JSON.stringify({ at: Date.now(), key: config.key.slice(-6), stations })) } catch { /* storage can be unavailable */ }
++    return stations
++  })().catch((e) => {
++    pending = undefined // let the next try ask again
++    if (cached?.stations.length) return cached.stations
++    throw e
++  })
++  return pending
++}
+diff --git a/src/map/google.tsx b/src/map/google.tsx
+index a5c8c0e..f07c0dd 100644
+--- a/src/map/google.tsx
++++ b/src/map/google.tsx
+@@ -15,8 +15,6 @@ type Props = MapProps & {
+   onReady: () => void
+   onFail: (why: MapsFailure) => void
+   onEta: (stationId: string, eta: Eta) => void
+-  showPlaces: boolean
+-  onPlaces: (count: number | "unavailable") => void
+ }
+ type Ready = { map: google.maps.Map; maps: google.maps.MapsLibrary; marker: google.maps.MarkerLibrary; clusters: MarkerClusterer }
+ type Held = { marker: google.maps.marker.AdvancedMarkerElement; host: HTMLDivElement }
+@@ -44,15 +42,15 @@ function useExtraMarker(g: Ready | null, at: LatLng | null, title: string) {
+   return host
+ }
+ 
+-export default function GoogleMap({ config, stations, selectedId, onSelect, user, pin, view, onReady, onFail, onEta, showPlaces, onPlaces }: Props) {
++export default function GoogleMap({ config, stations, selectedId, onSelect, user, pin, view, onReady, onFail, onEta }: Props) {
+   const el = useRef<HTMLDivElement>(null)
+   const [g, setG] = useState<Ready | null>(null)
+   const held = useRef(new Map<string, Held>())
+   const status = useRef(new WeakMap<object, boolean>())
+   const [, setPortals] = useState(0)
+   const [zoom, setZoom] = useState(ZOOM)
+-  const handlers = useRef({ onSelect, onReady, onFail, onEta, onPlaces })
+-  handlers.current = { onSelect, onReady, onFail, onEta, onPlaces }
++  const handlers = useRef({ onSelect, onReady, onFail, onEta })
++  handlers.current = { onSelect, onReady, onFail, onEta }
+   const selected = stations.find((s) => s.id === selectedId) ?? null
+ 
+   /* create the map once */
+@@ -63,7 +61,7 @@ export default function GoogleMap({ config, stations, selectedId, onSelect, user
+       ({ maps, marker }) => {
+         if (!live || !el.current) return
+         const map = new maps.Map(el.current, {
+-          center: CENTRE, zoom: ZOOM, minZoom: 11, mapId: config.mapId, colorScheme: "LIGHT",
++          center: CENTRE, zoom: ZOOM, minZoom: 10, mapId: config.mapId, colorScheme: "LIGHT",
+           restriction: { latLngBounds: { north: BOUNDS.north + 0.1, south: BOUNDS.south - 0.1, east: BOUNDS.east + 0.12, west: BOUNDS.west - 0.12 } },
+           disableDefaultUI: true, zoomControl: window.matchMedia("(min-width: 768px)").matches,
+           clickableIcons: false, gestureHandling: "greedy", backgroundColor: css("--background"),
+@@ -190,38 +188,6 @@ export default function GoogleMap({ config, stations, selectedId, onSelect, user
+     // coordinates, not the object, so polling does not repeat the request
+   }, [g, selectedId, target?.lat, target?.lng, user])
+ 
+-  /* Google's own fuel stations. We have no live status for them and say so. */
+-  useEffect(() => {
+-    if (!g || !showPlaces) return
+-    let live = true
+-    const markers: google.maps.marker.AdvancedMarkerElement[] = []
+-    ;(async () => {
+-      try {
+-        const { Place } = await lib("places")
+-        const { places } = await Place.searchByText({
+-          textQuery: "fuel station", includedType: "gas_station", fields: ["displayName", "location"],
+-          locationRestriction: BOUNDS, maxResultCount: 20, region: "mw",
+-        })
+-        if (!live) return
+-        for (const p of places) {
+-          if (!p.location) continue
+-          const box = element("div", "flex flex-col items-center font-sans")
+-          box.append(
+-            element("span", "strong max-w-40 truncate border border-dashed border-foreground bg-card px-2 py-1 text-[11px] text-foreground", `${p.displayName ?? "Fuel station"}: no live status`),
+-            element("span", "h-2 w-px bg-foreground"),
+-          )
+-          const m = new g.marker.AdvancedMarkerElement({ map: g.map, position: p.location, title: `${p.displayName ?? "Fuel station"}, from Google. No live status.`, zIndex: 0 })
+-          m.append(box)
+-          markers.push(m)
+-        }
+-        handlers.current.onPlaces(markers.length)
+-      } catch {
+-        if (live) handlers.current.onPlaces("unavailable")
+-      }
+-    })()
+-    return () => { live = false; markers.forEach((m) => { m.map = null }) }
+-  }, [g, showPlaces])
+-
+   return (
+     <>
+       <div ref={el} className="absolute inset-0" />
+diff --git a/src/map/schematic.tsx b/src/map/schematic.tsx
+index e15970f..5b92d7b 100644
+--- a/src/map/schematic.tsx
++++ b/src/map/schematic.tsx
+@@ -21,12 +21,12 @@ const unworld = (x: number, y: number, zoom: number): LatLng => {
+ }
+ 
+ function fit(stations: Placed[], w: number, h: number) {
+-  if (!stations.length) return { at: CENTRE, zoom: 13 }
++  if (!stations.length) return { at: CENTRE, zoom: 11 }
+   const lats = stations.map((s) => s.lat), lngs = stations.map((s) => s.lng)
+   const nw = world({ lat: Math.max(...lats), lng: Math.min(...lngs) }, 0), se = world({ lat: Math.min(...lats), lng: Math.max(...lngs) }, 0)
+   const zoom = Math.log2(Math.min(Math.max(80, w - 140) / (se.x - nw.x || 1), Math.max(80, h - 170) / (se.y - nw.y || 1)))
+   const at = unworld(((nw.x + se.x) / 2) , ((nw.y + se.y) / 2), 0)
+-  return { at, zoom: Math.min(15, Math.max(11, zoom)) }
++  return { at, zoom: Math.min(15, Math.max(10, zoom)) }
+ }
+ 
+ type Group = { x: number; y: number; members: Placed[] }
+diff --git a/src/pages/alerts.tsx b/src/pages/alerts.tsx
+index 3283ac6..fd4b8e6 100644
+--- a/src/pages/alerts.tsx
++++ b/src/pages/alerts.tsx
+@@ -31,19 +31,19 @@ function AlertRow({ s, watching }: { s: Placed; watching: boolean }) {
+ }
+ 
+ export default function Alerts() {
+-  const { state, data, stale, retry } = useSnapshot()
++  const { state, data, stale, retry, reason } = useSnapshot()
+   const me = useMe()
+   const loc = useLocation()
+   const reset = () => { clearForcedState(); void retry() }
+ 
+   if (state === "noperm") return <StateBlock title="Location is off" line="Allow location near stations to see which changes are close to you." button="Allow near stations" onClick={() => { requestLocation(); reset() }} />
+-  if (state === "error") return <StateBlock title="Couldn’t load alerts" line="Check your connection and try again." button="Try again" onClick={reset} />
++  if (state === "error") return <StateBlock title="Couldn’t load alerts" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
+   if (state === "empty") return <StateBlock title="Nothing to tell you yet" line="No station has posted yet." button="Check again" onClick={reset} />
+   if (state === "loading" || !data) return <LoadingBlock label="Loading alerts" />
+ 
+   const all = place(data.stations, loc.pos)
+-  const watched = all.filter((s) => me.watching.includes(s.id)).sort((a, b) => a.updatedMin - b.updatedMin)
+-  const latest = all.filter((s) => !me.watching.includes(s.id)).sort((a, b) => a.updatedMin - b.updatedMin).slice(0, 6)
++  const watched = all.filter((s) => me.watching.includes(s.id)).sort((a, b) => (a.updatedMin < 0 ? 1e9 : a.updatedMin) - (b.updatedMin < 0 ? 1e9 : b.updatedMin))
++  const latest = all.filter((s) => !me.watching.includes(s.id) && s.updatedMin >= 0).sort((a, b) => a.updatedMin - b.updatedMin).slice(0, 6)
+ 
+   return (
+     <div className="mx-auto w-full max-w-3xl px-3 pt-8 pb-8">
+@@ -71,7 +71,7 @@ export default function Alerts() {
+         ) : (
+           <div className="panel mt-3 flex items-start gap-3 p-4 text-muted-foreground">
+             <IconBell className="mt-0.5 shrink-0" />
+-            <p>You are not watching any station yet. Tap the bell on a station below and it will show here first.</p>
++            <p>You are not watching any station yet. Open a station and tap the bell, and it will show here first.</p>
+           </div>
+         )}
+       </section>
+@@ -80,7 +80,7 @@ export default function Alerts() {
+         <h2 id="l-h" className="text-heading">Latest from stations</h2>
+         <p className="my-3 text-small text-muted-foreground">Newest posts first. Alerts appear here while Fuelwise is open.</p>
+         <ul>{latest.map((s) => <li key={s.id}><AlertRow s={s} watching={false} /></li>)}</ul>
+-        {!latest.length ? <p className="text-muted-foreground">You are watching every station.</p> : null}
++        {!latest.length ? <p className="text-muted-foreground">No other station has posted yet. When a station manager posts, it shows here.</p> : null}
+       </section>
+     </div>
+   )
+diff --git a/src/pages/home.tsx b/src/pages/home.tsx
+index 936d0f6..a9533db 100644
+--- a/src/pages/home.tsx
++++ b/src/pages/home.tsx
+@@ -16,7 +16,7 @@ import { clearForcedState, useRoute } from "../lib/router"
+ let opened = false
+ 
+ export default function Home() {
+-  const { state, data, stale, retry } = useSnapshot()
++  const { state, data, stale, retry, reason } = useSnapshot()
+   const { toast } = useOverlays()
+   const { query } = useRoute()
+   const loc = useLocation()
+@@ -32,7 +32,7 @@ export default function Home() {
+   if (query.get("state") === "calculating" || (first && !query.get("state"))) return <LoadingScreen />
+   const reset = () => { clearForcedState(); void retry() }
+   if (state === "noperm") return <StateBlock title="Location is off" line="Allow location near stations to see fuel close to you." button="Allow near stations" onClick={() => { requestLocation(); reset() }} />
+-  if (state === "error") return <StateBlock title="Couldn’t load stations" line="Check your connection and try again." button="Try again" onClick={reset} />
++  if (state === "error") return <StateBlock title="Couldn’t load stations" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
+   if (state === "empty") return <StateBlock title="No stations have posted" line="Nothing nearby has posted yet." button="Check again" onClick={reset} />
+   if (state === "loading" || !data)
+     return <LoadingBlock label="Loading stations" />
+diff --git a/src/pages/landing.tsx b/src/pages/landing.tsx
+index 7d66716..d8e7e50 100644
+--- a/src/pages/landing.tsx
++++ b/src/pages/landing.tsx
+@@ -13,7 +13,7 @@ const HOW = ["The station posts its status.", "Phones count the queue.", "You se
+ 
+ export default function Landing() {
+   const { state, data, retry } = useSnapshot()
+-  const s = place(data?.stations ?? [], null)[0]
++  const s = place(data?.stations ?? [], null).sort((a, b) => a.km - b.km)[0]
+   return (
+     <div className="mx-auto w-full max-w-6xl px-3 pb-6">
+       <section className="teal mt-3 grid gap-8 rounded-card p-6 md:grid-cols-[1.3fr_1fr] md:items-center md:p-12">
+@@ -33,7 +33,7 @@ export default function Landing() {
+               notch={<StatusTag status={s.status} />} action={<Directions station={s} />}
+               title={<h2 className="name text-sub">{s.name}</h2>} description={meta(s)} />
+           )}
+-          <p className="mt-2 text-small">Example station. Demo data.</p>
++          <p className="mt-2 text-small">A station from Google Maps. Its fuel status appears when the station posts.</p>
+         </div>
+       </section>
+ 
+diff --git a/src/pages/manager.tsx b/src/pages/manager.tsx
+index 2328ff4..65e57b2 100644
+--- a/src/pages/manager.tsx
++++ b/src/pages/manager.tsx
+@@ -8,6 +8,7 @@ import { StateBlock } from "../components/states"
+ import { Button, Segments, StatusTag } from "../components/ui"
+ import { postDelivery, postStatus, setPump, useSnapshot } from "../lib/api"
+ import { cx } from "../lib/cx"
++import { setMe, useMe } from "../lib/me"
+ import { ago, confidence, queueCars, waitRange } from "../lib/estimate"
+ import { clearForcedState, go } from "../lib/router"
+ import { FUEL_LABEL, STATUS } from "../lib/status"
+@@ -66,12 +67,12 @@ function Console({ s }: { s: Station }) {
+           <Button type="submit" disabled={!ready || busy} className="w-full">{busy ? "Posting…" : ready ? `Post: ${FUEL_LABEL[fuel]} ${STATUS[status].label}` : "Pick fuel and status"}</Button>
+         </div>
+         <section aria-labelledby="pu-h"><h2 id="pu-h" className="text-heading">Pumps</h2>
+-          <ul className="mt-2 rounded-card bg-card px-4">{s.pumps.map((p) => (
++          {s.pumps.length ? <ul className="mt-2 rounded-card bg-card px-4">{s.pumps.map((p) => (
+             <li key={p.id} className="flex min-h-16 items-center justify-between gap-4 border-b last:border-0">
+               <span><span className="block">{p.name}</span><span className="text-small text-muted-foreground">{FUEL_LABEL[p.type]}</span></span>
+               <button type="button" aria-pressed={p.open} aria-label={`${p.name}, ${p.open ? "open" : "closed"}. Press to change.`} onClick={() => setPump(s.id, p.id, !p.open).catch(fail)}
+                 className={cx("press strong min-h-11 min-w-24 rounded-ctl border px-4", p.open ? "border-teal-700 bg-teal-700 text-card" : "border-border bg-card")}>{p.open ? "Open" : "Closed"}</button>
+-            </li>))}</ul></section>
++            </li>))}</ul> : <p className="mt-2 text-muted-foreground">Your pumps show here after your first post.</p>}</section>
+         <Button variant="line" className="self-start" onClick={() => setConfirm("delivery")}>Delivery arrived</Button>
+       </form>
+       <ConfirmDialog open={confirm === "out"} title="Post “Out”?" line={`Drivers will see no ${fuel ?? "fuel"} here until you post again.`} confirm="Post" onConfirm={() => void post()} onClose={() => setConfirm(null)} />
+@@ -81,14 +82,46 @@ function Console({ s }: { s: Station }) {
+   )
+ }
+ 
++function Pick({ stations }: { stations: Station[] }) {
++  const [q, setQ] = useState("")
++  const text = q.trim().toLowerCase()
++  const list = stations.filter((s) => !text || `${s.name} ${s.area}`.toLowerCase().includes(text)).slice(0, 30)
++  return (
++    <div className="mx-auto w-full max-w-3xl px-3 pt-8 pb-10">
++      <h1 className="display text-title uppercase">Post status</h1>
++      <p className="mt-3 max-w-md text-muted-foreground">Which station do you run? Pick it from the stations on Google Maps.</p>
++      <input type="search" aria-label="Search stations" placeholder="Search by name or area" value={q} onChange={(e) => setQ(e.target.value)} className="field mt-4" />
++      <ul className="mt-3">
++        {list.map((s) => (
++          <li key={s.id}>
++            <button type="button" onClick={() => setMe({ manages: s.id })} className="press mb-2 flex min-h-16 w-full flex-col justify-center rounded-card bg-card px-4 text-left">
++              <span className="name">{s.name}</span><span className="text-small text-muted-foreground">{s.area}</span>
++            </button>
++          </li>
++        ))}
++      </ul>
++      {!list.length ? <p className="py-6 text-muted-foreground">No station matches that.</p> : null}
++      <p className="mt-4 text-small text-muted-foreground">In this demo anyone can pick any station. A real version checks that you manage it first.</p>
++    </div>
++  )
++}
++
+ export default function Manager() {
+-  const { state, data, retry } = useSnapshot()
++  const { state, data, retry, reason } = useSnapshot()
++  const me = useMe()
+   const reset = () => { clearForcedState(); void retry() }
+   if (state === "noperm") return <StateBlock title="Managers only" line="Only verified station managers can post status." button="Back to stations" onClick={() => go("#/home")} />
+-  if (state === "error") return <StateBlock title="Couldn’t load your station" line="Check your connection and try again." button="Try again" onClick={reset} />
+-  if (state === "empty") return <StateBlock title="No station linked" line="No station is linked to your account yet." button="Check again" onClick={reset} />
++  if (state === "error") return <StateBlock title="Couldn’t load your station" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
++  if (state === "empty") return <StateBlock title="No stations found" line="Google did not list any stations." button="Check again" onClick={reset} />
+   if (state === "loading" || !data) return <LoadingBlock label="Loading your station" />
+-  const mine = data.stations.find((s) => s.id === data.managerStationId)
+-  if (!mine) return <StateBlock title="No station linked" line="No station is linked to your account yet." button="Check again" onClick={reset} />
+-  return <Console s={mine} />
++  const mine = data.stations.find((s) => s.id === me.manages)
++  if (!mine) return <Pick stations={data.stations} />
++  return (
++    <>
++      <div className="mx-auto w-full max-w-3xl px-3 pt-4">
++        <button type="button" onClick={() => setMe({ manages: null })} className="press strong min-h-11 text-small underline underline-offset-4">Not your station? Choose another</button>
++      </div>
++      <Console key={mine.id} s={mine} />
++    </>
++  )
+ }
+diff --git a/src/pages/map.tsx b/src/pages/map.tsx
+index ca011b4..02fa832 100644
+--- a/src/pages/map.tsx
++++ b/src/pages/map.tsx
+@@ -1,6 +1,6 @@
+ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
+ import { useOverlays } from "../components/shell"
+-import { IconFuel, IconLocate } from "../components/icons"
++import { IconLocate } from "../components/icons"
+ import { LoadingBlock } from "../components/loader"
+ import { StateBlock } from "../components/states"
+ import { Directions, StationRow, meta } from "../components/station"
+@@ -52,7 +52,7 @@ function Detail({ s, eta, onClose }: { s: Placed; eta: Eta | undefined; onClose:
+ }
+ 
+ export default function MapPage() {
+-  const { state, data, stale, retry } = useSnapshot()
++  const { state, data, stale, retry, reason } = useSnapshot()
+   const { query } = useRoute()
+   const loc = useLocation()
+   const [config] = useState(mapsConfig)
+@@ -64,8 +64,6 @@ export default function MapPage() {
+   const [pin, setPin] = useState<(LatLng & { name: string }) | null>(null)
+   const [etas, setEtas] = useState<Record<string, Eta>>({})
+   const [connect, setConnect] = useState(false)
+-  const [places, setPlaces] = useState<number | "unavailable" | null>(null)
+-  const [showPlaces, setShowPlaces] = useState(false)
+   const [room, setRoom] = useState(600)
+   const area = useRef<HTMLDivElement>(null)
+   const forced = query.get("state")
+@@ -96,7 +94,7 @@ export default function MapPage() {
+   const reset = () => { clearForcedState(); void retry() }
+   if (state === "noperm" || (loc.status === "denied" && forced === "noperm"))
+     return <StateBlock title="Location is off" line="Allow location near stations to see distance and drive time. Stations stay on the map either way." button="Allow near stations" onClick={() => { requestLocation(); reset() }} />
+-  if (state === "error") return <StateBlock title="Couldn’t load stations" line="Check your connection. The map keeps the last stations it saw when it has them." button="Try again" onClick={reset} />
++  if (state === "error") return <StateBlock title="Couldn’t load stations" line={reason ?? "Check your connection. The map keeps the last stations it saw when it has them."} button="Try again" onClick={reset} />
+   if (state === "empty") return <StateBlock title="No stations have posted" line="Nothing to show on the map yet." button="Check again" onClick={reset} />
+   if (state === "loading" || !data)
+     return <LoadingBlock label="Loading the map" />
+@@ -129,9 +127,9 @@ export default function MapPage() {
+     <>
+       {live && config ? (
+         <Suspense fallback={null}>
+-          <GoogleMap {...mapProps} config={config} showPlaces={showPlaces}
++          <GoogleMap {...mapProps} config={config}
+             onReady={() => setGoogle("ready")} onFail={setGoogle}
+-            onEta={(id, e) => setEtas((m) => ({ ...m, [id]: e }))} onPlaces={setPlaces} />
++            onEta={(id, e) => setEtas((m) => ({ ...m, [id]: e }))} />
+         </Suspense>
+       ) : <SchematicMap {...mapProps} topInset={0} />}
+       <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
+@@ -139,11 +137,6 @@ export default function MapPage() {
+           onClick={() => { if (loc.pos) moveTo(loc.pos, 15); else requestLocation() }}>
+           <IconLocate />{loc.status === "asking" ? "Finding you…" : loc.status === "denied" ? "Location is off" : "Near me"}
+         </Button>
+-        {google === "ready" ? (
+-          <Button variant="line" className="min-h-11 px-4 text-small shadow-float" aria-pressed={showPlaces} onClick={() => setShowPlaces((v) => !v)}>
+-            <IconFuel />{showPlaces ? `Hide other fuel stops${typeof places === "number" ? ` (${places})` : ""}` : "Show other fuel stops"}
+-          </Button>
+-        ) : null}
+       </div>
+       {notice ? (
+         <div className="absolute bottom-3 left-3 z-10 hidden max-w-sm items-center gap-4 rounded-card bg-card p-3 text-small shadow-float md:flex">
+diff --git a/src/pages/me.tsx b/src/pages/me.tsx
+index 83587b1..1dd7e73 100644
+--- a/src/pages/me.tsx
++++ b/src/pages/me.tsx
+@@ -2,6 +2,7 @@ import { useState } from "react"
+ import { IconBell, IconLocate, IconPhone, IconSettings, IconShield } from "../components/icons"
+ import { useOverlays } from "../components/shell"
+ import { Button, ButtonLink, Segments } from "../components/ui"
++import { useSnapshot } from "../lib/api"
+ import { requestLocation, useLocation } from "../lib/geo"
+ import { resetMe, setMe, useMe } from "../lib/me"
+ 
+@@ -18,6 +19,8 @@ export default function Me() {
+   const me = useMe()
+   const loc = useLocation()
+   const { toast } = useOverlays()
++  const { data } = useSnapshot()
++  const managed = data?.stations.find((s) => s.id === me.manages)
+   const [name, setName] = useState(me.name)
+   const where = { off: "Location is off. Fuelwise measures from the city centre.", asking: "Finding you…", on: "Location is on. Distances are from where you are.", denied: "Location is blocked in this browser. Allow it in the browser’s site settings to turn it on." }[loc.status]
+ 
+@@ -47,7 +50,7 @@ export default function Me() {
+       </Panel>
+ 
+       <Panel icon={<IconPhone />} title="Run a station?">
+-        <p className="text-muted-foreground">Post what you have in stock, so drivers do not queue for nothing.</p>
++        <p className="text-muted-foreground">{managed ? `You post for ${managed.name}.` : "Post what you have in stock, so drivers do not queue for nothing."}</p>
+         <ButtonLink href="#/manager" className="mt-4 w-full sm:w-auto">Post status</ButtonLink>
+       </Panel>
+ 
+diff --git a/src/pages/station.tsx b/src/pages/station.tsx
+index 397b258..c4a3b74 100644
+--- a/src/pages/station.tsx
++++ b/src/pages/station.tsx
+@@ -1,10 +1,12 @@
+ import { QueueStrip } from "../components/queue-strip"
+ import { useOverlays } from "../components/shell"
+-import { IconChevronDown } from "../components/icons"
++import { IconBell, IconBellRing, IconChevronDown } from "../components/icons"
++import { toggleWatch, useMe } from "../lib/me"
+ import { LoadingBlock } from "../components/loader"
+ import { StateBlock } from "../components/states"
+ import { meta } from "../components/station"
+ import { Button, Fact, StatusTag } from "../components/ui"
++import { cx } from "../lib/cx"
+ import { useSnapshot } from "../lib/api"
+ import { ago, chance, confidence, queueCars, waitRange } from "../lib/estimate"
+ import { place, useLocation } from "../lib/geo"
+@@ -12,18 +14,20 @@ import { clearForcedState, go, useRoute } from "../lib/router"
+ import { FUEL_LABEL } from "../lib/status"
+ 
+ export default function StationPage() {
+-  const { state, data, retry } = useSnapshot()
++  const { state, data, retry, reason } = useSnapshot()
++  const me = useMe()
+   const { id } = useRoute()
+   const { askFuel } = useOverlays()
+   const loc = useLocation()
+   const reset = () => { clearForcedState(); void retry() }
+   if (state === "noperm") return <StateBlock title="Location is off" line="Allow location near stations to see distance and queue." button="Allow near stations" onClick={reset} />
+-  if (state === "error") return <StateBlock title="Couldn’t load this station" line="Check your connection and try again." button="Try again" onClick={reset} />
++  if (state === "error") return <StateBlock title="Couldn’t load this station" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
+   if (state === "empty") return <StateBlock title="Nothing posted yet" line="This station has not posted anything." button="See other stations" onClick={() => go("#/home")} />
+   if (state === "loading" || !data) return <LoadingBlock label="Loading station" />
+   const all = place(data.stations, loc.pos)
+-  const s = all.find((x) => x.id === (id ?? "lakeshore"))
++  const s = all.find((x) => x.id === id)
+   if (!s) return <StateBlock title="Station not found" line="That station isn’t in the list." button="See all stations" onClick={() => go("#/home")} />
++  const watching = me.watching.includes(s.id)
+   const c = chance({ pct: s.chance.pct, phones: s.queue.phones })
+   const cars = queueCars(s.queue.cars, s.queue.phones)
+   const wait = waitRange(s.queue.waitMin, s.queue.phones)
+@@ -34,7 +38,10 @@ export default function StationPage() {
+     <>
+       <div className="mx-auto w-full max-w-3xl px-3 pt-4">
+         <a href="#/home" className="press strong inline-flex min-h-11 items-center text-small underline underline-offset-4">All stations</a>
+-        <div className="mt-2"><StatusTag status={s.status} /></div>
++        <div className="mt-2 flex items-center justify-between gap-4"><StatusTag status={s.status} />
++          <button type="button" aria-pressed={watching} onClick={() => toggleWatch(s.id)} className={cx("press strong flex min-h-11 items-center gap-2 rounded-full border px-4 text-small", watching ? "border-teal-700 bg-teal-700 text-card" : "border-border bg-card")}>
++            {watching ? <IconBellRing /> : <IconBell />}{watching ? "Watching" : "Watch this station"}
++          </button></div>
+         <h1 className="display mt-3 text-title uppercase">{s.name}</h1>
+         <p className="mt-2 text-muted-foreground">{meta(s)}</p>
+         <div className="mt-6 grid grid-cols-3 gap-2">
+@@ -43,7 +50,7 @@ export default function StationPage() {
+           ))}
+         </div>
+         <div className="panel mt-2 p-4"><QueueStrip cars={s.queue.cars} phones={s.queue.phones} />
+-          <p className="mt-3 text-small text-muted-foreground">{cars ? basis : confidence(s.queue.phones)}. {s.queue.road}.</p></div>
++          <p className="mt-3 text-small text-muted-foreground">{cars ? basis : confidence(s.queue.phones)}.{s.queue.road ? ` ${s.queue.road}.` : ""}</p></div>
+       </div>
+ 
+       <div className="mx-auto grid w-full max-w-3xl gap-10 px-3 py-10 pb-32 md:pb-10">
+@@ -55,7 +62,7 @@ export default function StationPage() {
+               <Fact label="Next delivery" value={s.nextDelivery?.when ?? "Not announced"} note={s.nextDelivery ? `From: ${s.nextDelivery.source}` : undefined} />
+               <Fact label="Last delivery" value={s.lastDelivery?.when ?? "No record"} note={s.lastDelivery ? `From: ${s.lastDelivery.source}` : undefined} />
+               <Fact label="Limit per car" value={s.rationLitres ? `${s.rationLitres} litres` : "No limit posted"} />
+-              <Fact label="Opening hours" value={s.hours} note={s.openNow ? "Open now" : "Pumps closed now"} />
++              <Fact label="Opening hours" value={s.hours} note={s.openNow === null ? undefined : s.openNow ? "Open now" : "Closed now"} />
+               <Fact label="Busy times" value={s.busyHint} />
+             </dl></section>
+           <details className="rounded-card bg-card px-4">

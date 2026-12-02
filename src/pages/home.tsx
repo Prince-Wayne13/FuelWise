@@ -16,7 +16,7 @@ import { clearForcedState, useRoute } from "../lib/router"
 let opened = false
 
 export default function Home() {
-  const { state, data, stale, retry } = useSnapshot()
+  const { state, data, stale, retry, reason } = useSnapshot()
   const { toast } = useOverlays()
   const { query } = useRoute()
   const loc = useLocation()
@@ -32,7 +32,7 @@ export default function Home() {
   if (query.get("state") === "calculating" || (first && !query.get("state"))) return <LoadingScreen />
   const reset = () => { clearForcedState(); void retry() }
   if (state === "noperm") return <StateBlock title="Location is off" line="Allow location near stations to see fuel close to you." button="Allow near stations" onClick={() => { requestLocation(); reset() }} />
-  if (state === "error") return <StateBlock title="Couldn’t load stations" line="Check your connection and try again." button="Try again" onClick={reset} />
+  if (state === "error") return <StateBlock title="Couldn’t load stations" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
   if (state === "empty") return <StateBlock title="No stations have posted" line="Nothing nearby has posted yet." button="Check again" onClick={reset} />
   if (state === "loading" || !data)
     return <LoadingBlock label="Loading stations" />

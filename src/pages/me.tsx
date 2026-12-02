@@ -2,6 +2,7 @@ import { useState } from "react"
 import { IconBell, IconLocate, IconPhone, IconSettings, IconShield } from "../components/icons"
 import { useOverlays } from "../components/shell"
 import { Button, ButtonLink, Segments } from "../components/ui"
+import { useSnapshot } from "../lib/api"
 import { requestLocation, useLocation } from "../lib/geo"
 import { resetMe, setMe, useMe } from "../lib/me"
 
@@ -18,6 +19,8 @@ export default function Me() {
   const me = useMe()
   const loc = useLocation()
   const { toast } = useOverlays()
+  const { data } = useSnapshot()
+  const managed = data?.stations.find((s) => s.id === me.manages)
   const [name, setName] = useState(me.name)
   const where = { off: "Location is off. Fuelwise measures from the city centre.", asking: "Finding you…", on: "Location is on. Distances are from where you are.", denied: "Location is blocked in this browser. Allow it in the browser’s site settings to turn it on." }[loc.status]
 
@@ -47,7 +50,7 @@ export default function Me() {
       </Panel>
 
       <Panel icon={<IconPhone />} title="Run a station?">
-        <p className="text-muted-foreground">Post what you have in stock, so drivers do not queue for nothing.</p>
+        <p className="text-muted-foreground">{managed ? `You post for ${managed.name}.` : "Post what you have in stock, so drivers do not queue for nothing."}</p>
         <ButtonLink href="#/manager" className="mt-4 w-full sm:w-auto">Post status</ButtonLink>
       </Panel>
 

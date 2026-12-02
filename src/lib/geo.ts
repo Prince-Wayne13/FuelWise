@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react"
 import type { LatLng, Station } from "../../shared/contract.ts"
 
-/** Build brief: Blantyre centre, zoom about 12, bounds around Blantyre and Limbe. */
+/** Blantyre means the whole district (city, Limbe and the villages around), not just the centre. */
 export const CENTRE: LatLng = { lat: -15.7861, lng: 35.0058 }
-export const ZOOM = 12
-export const BOUNDS = { north: -15.72, south: -15.87, east: 35.11, west: 34.94 }
+export const ZOOM = 11
+export const BOUNDS = { north: -15.55, south: -16.05, east: 35.25, west: 34.85 }
 
 export function distanceKm(a: LatLng, b: LatLng) {
   const rad = Math.PI / 180

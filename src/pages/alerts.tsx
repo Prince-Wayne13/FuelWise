@@ -31,19 +31,19 @@ function AlertRow({ s, watching }: { s: Placed; watching: boolean }) {
 }
 
 export default function Alerts() {
-  const { state, data, stale, retry } = useSnapshot()
+  const { state, data, stale, retry, reason } = useSnapshot()
   const me = useMe()
   const loc = useLocation()
   const reset = () => { clearForcedState(); void retry() }
 
   if (state === "noperm") return <StateBlock title="Location is off" line="Allow location near stations to see which changes are close to you." button="Allow near stations" onClick={() => { requestLocation(); reset() }} />
-  if (state === "error") return <StateBlock title="Couldn’t load alerts" line="Check your connection and try again." button="Try again" onClick={reset} />
+  if (state === "error") return <StateBlock title="Couldn’t load alerts" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
   if (state === "empty") return <StateBlock title="Nothing to tell you yet" line="No station has posted yet." button="Check again" onClick={reset} />
   if (state === "loading" || !data) return <LoadingBlock label="Loading alerts" />
 
   const all = place(data.stations, loc.pos)
-  const watched = all.filter((s) => me.watching.includes(s.id)).sort((a, b) => a.updatedMin - b.updatedMin)
-  const latest = all.filter((s) => !me.watching.includes(s.id)).sort((a, b) => a.updatedMin - b.updatedMin).slice(0, 6)
+  const watched = all.filter((s) => me.watching.includes(s.id)).sort((a, b) => (a.updatedMin < 0 ? 1e9 : a.updatedMin) - (b.updatedMin < 0 ? 1e9 : b.updatedMin))
+  const latest = all.filter((s) => !me.watching.includes(s.id) && s.updatedMin >= 0).sort((a, b) => a.updatedMin - b.updatedMin).slice(0, 6)
 
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pt-8 pb-8">
@@ -71,7 +71,7 @@ export default function Alerts() {
         ) : (
           <div className="panel mt-3 flex items-start gap-3 p-4 text-muted-foreground">
             <IconBell className="mt-0.5 shrink-0" />
-            <p>You are not watching any station yet. Tap the bell on a station below and it will show here first.</p>
+            <p>You are not watching any station yet. Open a station and tap the bell, and it will show here first.</p>
           </div>
         )}
       </section>
@@ -80,7 +80,7 @@ export default function Alerts() {
         <h2 id="l-h" className="text-heading">Latest from stations</h2>
         <p className="my-3 text-small text-muted-foreground">Newest posts first. Alerts appear here while Fuelwise is open.</p>
         <ul>{latest.map((s) => <li key={s.id}><AlertRow s={s} watching={false} /></li>)}</ul>
-        {!latest.length ? <p className="text-muted-foreground">You are watching every station.</p> : null}
+        {!latest.length ? <p className="text-muted-foreground">No other station has posted yet. When a station manager posts, it shows here.</p> : null}
       </section>
     </div>
   )

@@ -13,7 +13,7 @@ const HOW = ["The station posts its status.", "Phones count the queue.", "You se
 
 export default function Landing() {
   const { state, data, retry } = useSnapshot()
-  const s = place(data?.stations ?? [], null)[0]
+  const s = place(data?.stations ?? [], null).sort((a, b) => a.km - b.km)[0]
   return (
     <div className="mx-auto w-full max-w-6xl px-3 pb-6">
       <section className="teal mt-3 grid gap-8 rounded-card p-6 md:grid-cols-[1.3fr_1fr] md:items-center md:p-12">
@@ -33,7 +33,7 @@ export default function Landing() {
               notch={<StatusTag status={s.status} />} action={<Directions station={s} />}
               title={<h2 className="name text-sub">{s.name}</h2>} description={meta(s)} />
           )}
-          <p className="mt-2 text-small">Example station. Demo data.</p>
+          <p className="mt-2 text-small">A station from Google Maps. Its fuel status appears when the station posts.</p>
         </div>
       </section>
 

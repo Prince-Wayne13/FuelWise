@@ -3,9 +3,9 @@
 import { useSyncExternalStore } from "react"
 import type { FuelType } from "../../shared/contract.ts"
 
-export type Me = { name: string; fuel: FuelType | null; watching: string[] }
+export type Me = { name: string; fuel: FuelType | null; watching: string[]; manages: string | null }
 const KEY = "fuelwise:me"
-const EMPTY: Me = { name: "", fuel: null, watching: [] }
+const EMPTY: Me = { name: "", fuel: null, watching: [], manages: null }
 
 function read(): Me {
   try {
@@ -15,6 +15,7 @@ function read(): Me {
         name: typeof v.name === "string" ? v.name.slice(0, 40) : "",
         fuel: v.fuel === "petrol" || v.fuel === "diesel" ? v.fuel : null,
         watching: Array.isArray(v.watching) ? v.watching.filter((x: unknown) => typeof x === "string").slice(0, 50) : [],
+        manages: typeof v.manages === "string" ? v.manages : null,
       }
     }
   } catch { /* storage can be unavailable or hold something unexpected */ }

@@ -15,8 +15,6 @@ type Props = MapProps & {
   onReady: () => void
   onFail: (why: MapsFailure) => void
   onEta: (stationId: string, eta: Eta) => void
-  showPlaces: boolean
-  onPlaces: (count: number | "unavailable") => void
 }
 type Ready = { map: google.maps.Map; maps: google.maps.MapsLibrary; marker: google.maps.MarkerLibrary; clusters: MarkerClusterer }
 type Held = { marker: google.maps.marker.AdvancedMarkerElement; host: HTMLDivElement }
@@ -44,15 +42,15 @@ function useExtraMarker(g: Ready | null, at: LatLng | null, title: string) {
   return host
 }
 
-export default function GoogleMap({ config, stations, selectedId, onSelect, user, pin, view, onReady, onFail, onEta, showPlaces, onPlaces }: Props) {
+export default function GoogleMap({ config, stations, selectedId, onSelect, user, pin, view, onReady, onFail, onEta }: Props) {
   const el = useRef<HTMLDivElement>(null)
   const [g, setG] = useState<Ready | null>(null)
   const held = useRef(new Map<string, Held>())
   const status = useRef(new WeakMap<object, boolean>())
   const [, setPortals] = useState(0)
   const [zoom, setZoom] = useState(ZOOM)
-  const handlers = useRef({ onSelect, onReady, onFail, onEta, onPlaces })
-  handlers.current = { onSelect, onReady, onFail, onEta, onPlaces }
+  const handlers = useRef({ onSelect, onReady, onFail, onEta })
+  handlers.current = { onSelect, onReady, onFail, onEta }
   const selected = stations.find((s) => s.id === selectedId) ?? null
 
   /* create the map once */
@@ -63,7 +61,7 @@ export default function GoogleMap({ config, stations, selectedId, onSelect, user
       ({ maps, marker }) => {
         if (!live || !el.current) return
         const map = new maps.Map(el.current, {
-          center: CENTRE, zoom: ZOOM, minZoom: 11, mapId: config.mapId, colorScheme: "LIGHT",
+          center: CENTRE, zoom: ZOOM, minZoom: 10, mapId: config.mapId, colorScheme: "LIGHT",
           restriction: { latLngBounds: { north: BOUNDS.north + 0.1, south: BOUNDS.south - 0.1, east: BOUNDS.east + 0.12, west: BOUNDS.west - 0.12 } },
           disableDefaultUI: true, zoomControl: window.matchMedia("(min-width: 768px)").matches,
           clickableIcons: false, gestureHandling: "greedy", backgroundColor: css("--background"),
@@ -189,38 +187,6 @@ export default function GoogleMap({ config, stations, selectedId, onSelect, user
     return () => { live = false; lines.forEach((l) => l.setMap(null)) }
     // coordinates, not the object, so polling does not repeat the request
   }, [g, selectedId, target?.lat, target?.lng, user])
-
-  /* Google's own fuel stations. We have no live status for them and say so. */
-  useEffect(() => {
-    if (!g || !showPlaces) return
-    let live = true
-    const markers: google.maps.marker.AdvancedMarkerElement[] = []
-    ;(async () => {
-      try {
-        const { Place } = await lib("places")
-        const { places } = await Place.searchByText({
-          textQuery: "fuel station", includedType: "gas_station", fields: ["displayName", "location"],
-          locationRestriction: BOUNDS, maxResultCount: 20, region: "mw",
-        })
-        if (!live) return
-        for (const p of places) {
-          if (!p.location) continue
-          const box = element("div", "flex flex-col items-center font-sans")
-          box.append(
-            element("span", "strong max-w-40 truncate border border-dashed border-foreground bg-card px-2 py-1 text-[11px] text-foreground", `${p.displayName ?? "Fuel station"}: no live status`),
-            element("span", "h-2 w-px bg-foreground"),
-          )
-          const m = new g.marker.AdvancedMarkerElement({ map: g.map, position: p.location, title: `${p.displayName ?? "Fuel station"}, from Google. No live status.`, zIndex: 0 })
-          m.append(box)
-          markers.push(m)
-        }
-        handlers.current.onPlaces(markers.length)
-      } catch {
-        if (live) handlers.current.onPlaces("unavailable")
-      }
-    })()
-    return () => { live = false; markers.forEach((m) => { m.map = null }) }
-  }, [g, showPlaces])
 
   return (
     <>

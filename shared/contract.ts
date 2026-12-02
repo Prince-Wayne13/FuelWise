@@ -34,7 +34,8 @@ export type Station = LatLng & {
   lastDelivery: SupplyEvent | null
   rationLitres: number | null
   hours: string
-  openNow: boolean
+  /** null when Google does not list opening hours */
+  openNow: boolean | null
   busyHint: string
 }
 
@@ -49,7 +50,7 @@ export type Snapshot = {
 }
 
 /* POST /stations/:id/status */
-export type StatusPost = { fuel: FuelType; status: Status; limit: number | null }
+export type StatusPost = { fuel: FuelType; status: Status; limit: number | null; /** used only to word the alert */ name?: string }
 /* PATCH /stations/:id/pumps/:pumpId */
 export type PumpPatch = { open: boolean }
 /* POST /reports */

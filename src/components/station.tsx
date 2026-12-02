@@ -6,7 +6,7 @@ import type { Placed } from "../lib/geo"
 import { IconDirections } from "./icons"
 import { StatusTag } from "./ui"
 
-export const meta = (s: Placed) => `${s.away}. Updated ${ago(s.updatedMin)}`
+export const meta = (s: Placed) => `${s.away}. ${s.updatedMin < 0 ? "No station post yet" : `Updated ${ago(s.updatedMin)}`}`
 
 export const Directions = ({ station, className }: { station: Placed; className?: string }) => (
   <a href={directionsUrl(station)} target="_blank" rel="noreferrer" aria-label={`Directions to ${station.name}`}

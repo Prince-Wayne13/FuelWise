@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useOverlays } from "../components/shell"
-import { IconFuel, IconLocate } from "../components/icons"
+import { IconLocate } from "../components/icons"
 import { LoadingBlock } from "../components/loader"
 import { StateBlock } from "../components/states"
 import { Directions, StationRow, meta } from "../components/station"
@@ -52,7 +52,7 @@ function Detail({ s, eta, onClose }: { s: Placed; eta: Eta | undefined; onClose:
 }
 
 export default function MapPage() {
-  const { state, data, stale, retry } = useSnapshot()
+  const { state, data, stale, retry, reason } = useSnapshot()
   const { query } = useRoute()
   const loc = useLocation()
   const [config] = useState(mapsConfig)
@@ -64,8 +64,6 @@ export default function MapPage() {
   const [pin, setPin] = useState<(LatLng & { name: string }) | null>(null)
   const [etas, setEtas] = useState<Record<string, Eta>>({})
   const [connect, setConnect] = useState(false)
-  const [places, setPlaces] = useState<number | "unavailable" | null>(null)
-  const [showPlaces, setShowPlaces] = useState(false)
   const [room, setRoom] = useState(600)
   const area = useRef<HTMLDivElement>(null)
   const forced = query.get("state")
@@ -96,7 +94,7 @@ export default function MapPage() {
   const reset = () => { clearForcedState(); void retry() }
   if (state === "noperm" || (loc.status === "denied" && forced === "noperm"))
     return <StateBlock title="Location is off" line="Allow location near stations to see distance and drive time. Stations stay on the map either way." button="Allow near stations" onClick={() => { requestLocation(); reset() }} />
-  if (state === "error") return <StateBlock title="Couldn’t load stations" line="Check your connection. The map keeps the last stations it saw when it has them." button="Try again" onClick={reset} />
+  if (state === "error") return <StateBlock title="Couldn’t load stations" line={reason ?? "Check your connection. The map keeps the last stations it saw when it has them."} button="Try again" onClick={reset} />
   if (state === "empty") return <StateBlock title="No stations have posted" line="Nothing to show on the map yet." button="Check again" onClick={reset} />
   if (state === "loading" || !data)
     return <LoadingBlock label="Loading the map" />
@@ -129,9 +127,9 @@ export default function MapPage() {
     <>
       {live && config ? (
         <Suspense fallback={null}>
-          <GoogleMap {...mapProps} config={config} showPlaces={showPlaces}
+          <GoogleMap {...mapProps} config={config}
             onReady={() => setGoogle("ready")} onFail={setGoogle}
-            onEta={(id, e) => setEtas((m) => ({ ...m, [id]: e }))} onPlaces={setPlaces} />
+            onEta={(id, e) => setEtas((m) => ({ ...m, [id]: e }))} />
         </Suspense>
       ) : <SchematicMap {...mapProps} topInset={0} />}
       <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
@@ -139,11 +137,6 @@ export default function MapPage() {
           onClick={() => { if (loc.pos) moveTo(loc.pos, 15); else requestLocation() }}>
           <IconLocate />{loc.status === "asking" ? "Finding you…" : loc.status === "denied" ? "Location is off" : "Near me"}
         </Button>
-        {google === "ready" ? (
-          <Button variant="line" className="min-h-11 px-4 text-small shadow-float" aria-pressed={showPlaces} onClick={() => setShowPlaces((v) => !v)}>
-            <IconFuel />{showPlaces ? `Hide other fuel stops${typeof places === "number" ? ` (${places})` : ""}` : "Show other fuel stops"}
-          </Button>
-        ) : null}
       </div>
       {notice ? (
         <div className="absolute bottom-3 left-3 z-10 hidden max-w-sm items-center gap-4 rounded-card bg-card p-3 text-small shadow-float md:flex">

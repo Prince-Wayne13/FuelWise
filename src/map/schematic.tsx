@@ -21,12 +21,12 @@ const unworld = (x: number, y: number, zoom: number): LatLng => {
 }
 
 function fit(stations: Placed[], w: number, h: number) {
-  if (!stations.length) return { at: CENTRE, zoom: 13 }
+  if (!stations.length) return { at: CENTRE, zoom: 11 }
   const lats = stations.map((s) => s.lat), lngs = stations.map((s) => s.lng)
   const nw = world({ lat: Math.max(...lats), lng: Math.min(...lngs) }, 0), se = world({ lat: Math.min(...lats), lng: Math.max(...lngs) }, 0)
   const zoom = Math.log2(Math.min(Math.max(80, w - 140) / (se.x - nw.x || 1), Math.max(80, h - 170) / (se.y - nw.y || 1)))
   const at = unworld(((nw.x + se.x) / 2) , ((nw.y + se.y) / 2), 0)
-  return { at, zoom: Math.min(15, Math.max(11, zoom)) }
+  return { at, zoom: Math.min(15, Math.max(10, zoom)) }
 }
 
 type Group = { x: number; y: number; members: Placed[] }

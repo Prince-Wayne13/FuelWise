@@ -7,7 +7,7 @@ const sells = (s: Station, fuel: "petrol" | "diesel") => s.fuels.some((f) => f.t
 export const FILTERS: { id: FilterId; label: string; test: (s: Station) => boolean }[] = [
   { id: "petrol", label: "Petrol", test: (s) => sells(s, "petrol") },
   { id: "diesel", label: "Diesel", test: (s) => sells(s, "diesel") },
-  { id: "open", label: "Open now", test: (s) => s.openNow },
+  { id: "open", label: "Open now", test: (s) => s.openNow === true },
   { id: "short", label: "Short queue", test: (s) => s.queue.phones >= MIN_PHONES && s.queue.cars !== null && s.queue.cars <= 20 },
 ]
 export const applyFilters = <T extends Station>(list: T[], on: FilterId[]) => list.filter((s) => FILTERS.every((f) => !on.includes(f.id) || f.test(s)))

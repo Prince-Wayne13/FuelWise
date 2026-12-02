@@ -8,6 +8,7 @@ import { StateBlock } from "../components/states"
 import { Button, Segments, StatusTag } from "../components/ui"
 import { postDelivery, postStatus, setPump, useSnapshot } from "../lib/api"
 import { cx } from "../lib/cx"
+import { setMe, useMe } from "../lib/me"
 import { ago, confidence, queueCars, waitRange } from "../lib/estimate"
 import { clearForcedState, go } from "../lib/router"
 import { FUEL_LABEL, STATUS } from "../lib/status"
@@ -66,12 +67,12 @@ function Console({ s }: { s: Station }) {
           <Button type="submit" disabled={!ready || busy} className="w-full">{busy ? "Posting…" : ready ? `Post: ${FUEL_LABEL[fuel]} ${STATUS[status].label}` : "Pick fuel and status"}</Button>
         </div>
         <section aria-labelledby="pu-h"><h2 id="pu-h" className="text-heading">Pumps</h2>
-          <ul className="mt-2 rounded-card bg-card px-4">{s.pumps.map((p) => (
+          {s.pumps.length ? <ul className="mt-2 rounded-card bg-card px-4">{s.pumps.map((p) => (
             <li key={p.id} className="flex min-h-16 items-center justify-between gap-4 border-b last:border-0">
               <span><span className="block">{p.name}</span><span className="text-small text-muted-foreground">{FUEL_LABEL[p.type]}</span></span>
               <button type="button" aria-pressed={p.open} aria-label={`${p.name}, ${p.open ? "open" : "closed"}. Press to change.`} onClick={() => setPump(s.id, p.id, !p.open).catch(fail)}
                 className={cx("press strong min-h-11 min-w-24 rounded-ctl border px-4", p.open ? "border-teal-700 bg-teal-700 text-card" : "border-border bg-card")}>{p.open ? "Open" : "Closed"}</button>
-            </li>))}</ul></section>
+            </li>))}</ul> : <p className="mt-2 text-muted-foreground">Your pumps show here after your first post.</p>}</section>
         <Button variant="line" className="self-start" onClick={() => setConfirm("delivery")}>Delivery arrived</Button>
       </form>
       <ConfirmDialog open={confirm === "out"} title="Post “Out”?" line={`Drivers will see no ${fuel ?? "fuel"} here until you post again.`} confirm="Post" onConfirm={() => void post()} onClose={() => setConfirm(null)} />
@@ -81,14 +82,46 @@ function Console({ s }: { s: Station }) {
   )
 }
 
+function Pick({ stations }: { stations: Station[] }) {
+  const [q, setQ] = useState("")
+  const text = q.trim().toLowerCase()
+  const list = stations.filter((s) => !text || `${s.name} ${s.area}`.toLowerCase().includes(text)).slice(0, 30)
+  return (
+    <div className="mx-auto w-full max-w-3xl px-3 pt-8 pb-10">
+      <h1 className="display text-title uppercase">Post status</h1>
+      <p className="mt-3 max-w-md text-muted-foreground">Which station do you run? Pick it from the stations on Google Maps.</p>
+      <input type="search" aria-label="Search stations" placeholder="Search by name or area" value={q} onChange={(e) => setQ(e.target.value)} className="field mt-4" />
+      <ul className="mt-3">
+        {list.map((s) => (
+          <li key={s.id}>
+            <button type="button" onClick={() => setMe({ manages: s.id })} className="press mb-2 flex min-h-16 w-full flex-col justify-center rounded-card bg-card px-4 text-left">
+              <span className="name">{s.name}</span><span className="text-small text-muted-foreground">{s.area}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!list.length ? <p className="py-6 text-muted-foreground">No station matches that.</p> : null}
+      <p className="mt-4 text-small text-muted-foreground">In this demo anyone can pick any station. A real version checks that you manage it first.</p>
+    </div>
+  )
+}
+
 export default function Manager() {
-  const { state, data, retry } = useSnapshot()
+  const { state, data, retry, reason } = useSnapshot()
+  const me = useMe()
   const reset = () => { clearForcedState(); void retry() }
   if (state === "noperm") return <StateBlock title="Managers only" line="Only verified station managers can post status." button="Back to stations" onClick={() => go("#/home")} />
-  if (state === "error") return <StateBlock title="Couldn’t load your station" line="Check your connection and try again." button="Try again" onClick={reset} />
-  if (state === "empty") return <StateBlock title="No station linked" line="No station is linked to your account yet." button="Check again" onClick={reset} />
+  if (state === "error") return <StateBlock title="Couldn’t load your station" line={reason ?? "Check your connection and try again."} button="Try again" onClick={reset} />
+  if (state === "empty") return <StateBlock title="No stations found" line="Google did not list any stations." button="Check again" onClick={reset} />
   if (state === "loading" || !data) return <LoadingBlock label="Loading your station" />
-  const mine = data.stations.find((s) => s.id === data.managerStationId)
-  if (!mine) return <StateBlock title="No station linked" line="No station is linked to your account yet." button="Check again" onClick={reset} />
-  return <Console s={mine} />
+  const mine = data.stations.find((s) => s.id === me.manages)
+  if (!mine) return <Pick stations={data.stations} />
+  return (
+    <>
+      <div className="mx-auto w-full max-w-3xl px-3 pt-4">
+        <button type="button" onClick={() => setMe({ manages: null })} className="press strong min-h-11 text-small underline underline-offset-4">Not your station? Choose another</button>
+      </div>
+      <Console key={mine.id} s={mine} />
+    </>
+  )
 }
