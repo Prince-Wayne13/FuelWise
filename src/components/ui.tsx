@@ -2,6 +2,7 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react"
 import { cx } from "../lib/cx"
 import { STATUS, type Status } from "../lib/status"
+import { IconHas, IconLeaves, IconLow, IconOut, IconUnknown } from "./icons"
 
 /* One primary look: ink button. */
 const VARIANT = {
@@ -20,20 +21,13 @@ export const ButtonLink = ({ variant = "solid", className, ...p }: AnchorHTMLAtt
   <a className={button(variant, className)} {...p} />
 
 /** Opens Google Maps with driving directions. The arrow says you are leaving the app. */
-export const Leaves = () => (
-  <svg aria-hidden="true" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 10 10 2M3.5 2H10v6.5" /></svg>
-)
+export const Leaves = () => <IconLeaves size={14} />
 
-/** Four square marks that differ by shape, so status reads without colour. */
-export function Mark({ status, size = 10 }: { status: Status; size?: number }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 10 10" width={size} height={size} className="shrink-0" fill="none" stroke="currentColor" strokeWidth="1.4">
-      {status === "has" ? <rect width="10" height="10" fill="currentColor" stroke="none" /> : null}
-      {status === "low" ? <><rect x=".7" y=".7" width="8.6" height="8.6" /><rect y="5" width="10" height="5" fill="currentColor" stroke="none" /></> : null}
-      {status === "out" ? <><rect x=".7" y=".7" width="8.6" height="8.6" /><path d="M1 1l8 8M9 1 1 9" /></> : null}
-      {status === "unknown" ? <rect x=".7" y=".7" width="8.6" height="8.6" strokeDasharray="2.4 1.9" /> : null}
-    </svg>
-  )
+/** Four icons that differ by shape, so status reads without colour. */
+const MARKS = { has: IconHas, low: IconLow, out: IconOut, unknown: IconUnknown }
+export function Mark({ status, size = 16 }: { status: Status; size?: number }) {
+  const Icon = MARKS[status]
+  return <Icon size={size} className="shrink-0" />
 }
 
 export const StatusTag = ({ status, className }: { status: Status; className?: string }) => (

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import { FuelBudget } from "../components/fuel-budget"
 import { useOverlays } from "../components/shell"
-import { LoadingScreen, Skeleton, StateBlock } from "../components/states"
+import { IconMinus, IconPlus } from "../components/icons"
+import { LoadingBlock } from "../components/loader"
+import { LoadingScreen, StateBlock } from "../components/states"
 import { StationRow } from "../components/station"
 import { Button, Filters } from "../components/ui"
 import { useSnapshot } from "../lib/api"
 import { ago, chance, confidence } from "../lib/estimate"
 import { applyFilters, byChanceThenDistance, FILTERS, mayHaveFuel, type FilterId } from "../lib/filters"
 import { place, requestLocation, useLocation } from "../lib/geo"
+import { useMe } from "../lib/me"
 import { clearForcedState, useRoute } from "../lib/router"
 
 let opened = false
@@ -19,7 +22,8 @@ export default function Home() {
   const loc = useLocation()
   const fuel = query.get("fuel")
   const [first, setFirst] = useState(() => !opened && !query.get("state"))
-  const [on, setOn] = useState<FilterId[]>(fuel === "petrol" || fuel === "diesel" ? [fuel] : [])
+  const mine = useMe().fuel
+  const [on, setOn] = useState<FilterId[]>(fuel === "petrol" || fuel === "diesel" ? [fuel] : mine ? [mine] : [])
   const [q, setQ] = useState("")
   const search = useRef<HTMLInputElement>(null)
   useEffect(() => { if (!first) return; const t = setTimeout(() => { opened = true; setFirst(false) }, 1400); return () => clearTimeout(t) }, [first])
@@ -31,7 +35,7 @@ export default function Home() {
   if (state === "error") return <StateBlock title="Couldn’t load stations" line="Check your connection and try again." button="Try again" onClick={reset} />
   if (state === "empty") return <StateBlock title="No stations have posted" line="Nothing nearby has posted yet." button="Check again" onClick={reset} />
   if (state === "loading" || !data)
-    return <div role="status" className="mx-auto w-full max-w-3xl px-3 pt-8"><h1 className="sr-only">Loading stations</h1><Skeleton className="h-10 w-2/3" /><Skeleton className="mt-6 h-32" /><Skeleton className="mt-2 h-28" /></div>
+    return <LoadingBlock label="Loading stations" />
 
   const list = applyFilters(place(data.stations, loc.pos), on).filter((s) => s.name.toLowerCase().includes(q.trim().toLowerCase())).sort(byChanceThenDistance)
   const c = chance(data.nearby)
@@ -56,7 +60,7 @@ export default function Home() {
       </section>
 
       <details className="panel group mt-10">
-        <summary className="name flex min-h-14 items-center justify-between px-4">Fuel budget<span aria-hidden="true" className="group-open:hidden">+</span><span aria-hidden="true" className="hidden group-open:inline">−</span></summary>
+        <summary className="name flex min-h-14 items-center justify-between px-4">Fuel budget<IconPlus className="group-open:hidden" /><IconMinus className="hidden group-open:block" /></summary>
         <div className="px-4 pb-4"><FuelBudget prices={data.prices} onFind={(f) => { setOn([f]); setQ(""); toast({ title: `Showing ${f} stations`, line: "Limits per car may apply." }) }} /></div>
       </details>
     </div>

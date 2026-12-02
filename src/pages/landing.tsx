@@ -1,7 +1,7 @@
 import { CutoutCard } from "../components/cutout-card"
 import { FuelBudget } from "../components/fuel-budget"
 import { Directions, meta } from "../components/station"
-import { Skeleton } from "../components/states"
+import { LoadingBlock } from "../components/loader"
 import { ButtonLink, StatusTag } from "../components/ui"
 import { useSnapshot } from "../lib/api"
 import { place } from "../lib/geo"
@@ -28,7 +28,7 @@ export default function Landing() {
         <div>
           {state === "error" ? (
             <div role="status" className="panel p-4 text-foreground"><p>We couldn’t load stations.</p><button className="strong mt-2 min-h-11 underline underline-offset-4" onClick={() => { clearForcedState(); void retry() }}>Try again</button></div>
-          ) : !s ? <Skeleton className="h-52" /> : (
+          ) : !s ? <LoadingBlock label="Loading a station" className="py-10 text-card" /> : (
             <CutoutCard as="article" className="text-foreground" mediaClassName="h-20" media={<div className="size-full bg-teal-100" />}
               notch={<StatusTag status={s.status} />} action={<Directions station={s} />}
               title={<h2 className="name text-sub">{s.name}</h2>} description={meta(s)} />
@@ -43,7 +43,7 @@ export default function Landing() {
         <section aria-labelledby="h-h"><h2 id="h-h" className="text-section">How it works</h2>
           <ol className="mt-4 rounded-card bg-card px-4">{HOW.map((t, i) => <li key={t} className="flex gap-4 border-b py-3 last:border-0"><span aria-hidden="true" className="num text-muted-foreground">{i + 1}</span>{t}</li>)}</ol></section>
         <section aria-labelledby="b-h"><h2 id="b-h" className="text-section">How far does your money go?</h2>
-          <div className="panel mt-4 p-4 md:p-6">{!data ? <Skeleton className="h-64" /> : <FuelBudget prices={data.prices} onFind={(f) => go(`#/home?fuel=${f}`)} />}</div></section>
+          <div className="panel mt-4 p-4 md:p-6">{!data ? <LoadingBlock label="Loading prices" className="py-16" /> : <FuelBudget prices={data.prices} onFind={(f) => go(`#/home?fuel=${f}`)} />}</div></section>
       </div>
     </div>
   )

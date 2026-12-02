@@ -1,6 +1,8 @@
 import { QueueStrip } from "../components/queue-strip"
 import { useOverlays } from "../components/shell"
-import { Skeleton, StateBlock } from "../components/states"
+import { IconChevronDown } from "../components/icons"
+import { LoadingBlock } from "../components/loader"
+import { StateBlock } from "../components/states"
 import { meta } from "../components/station"
 import { Button, Fact, StatusTag } from "../components/ui"
 import { useSnapshot } from "../lib/api"
@@ -18,7 +20,7 @@ export default function StationPage() {
   if (state === "noperm") return <StateBlock title="Location is off" line="Allow location near stations to see distance and queue." button="Allow near stations" onClick={reset} />
   if (state === "error") return <StateBlock title="Couldn’t load this station" line="Check your connection and try again." button="Try again" onClick={reset} />
   if (state === "empty") return <StateBlock title="Nothing posted yet" line="This station has not posted anything." button="See other stations" onClick={() => go("#/home")} />
-  if (state === "loading" || !data) return <div role="status" className="grow"><h1 className="sr-only">Loading station</h1><Skeleton className="mx-3 mt-8 h-72" /></div>
+  if (state === "loading" || !data) return <LoadingBlock label="Loading station" />
   const all = place(data.stations, loc.pos)
   const s = all.find((x) => x.id === (id ?? "lakeshore"))
   if (!s) return <StateBlock title="Station not found" line="That station isn’t in the list." button="See all stations" onClick={() => go("#/home")} />
@@ -57,7 +59,7 @@ export default function StationPage() {
               <Fact label="Busy times" value={s.busyHint} />
             </dl></section>
           <details className="rounded-card bg-card px-4">
-            <summary className="strong flex min-h-14 items-center justify-between">Why this estimate<span aria-hidden="true">+</span></summary>
+            <summary className="strong flex min-h-14 items-center justify-between">Why this estimate<IconChevronDown className="text-muted-foreground" /></summary>
             <ul className="pb-3">{s.chance.why.map((w) => <li key={w} className="border-t py-2 text-muted-foreground">{w}</li>)}</ul>
           </details>
         </div>

@@ -12,8 +12,10 @@ let inline: Promise<(r: Request) => Promise<Response>> | undefined
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const init: RequestInit = { method, body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? undefined : { "content-type": "application/json" } }
   let res: Response
-  if (import.meta.env.MODE === "preview" && !import.meta.env.VITE_API_URL) {
-    /* single-file preview: there is no server, so the mock API runs in the page */
+  if (!import.meta.env.VITE_API_URL) {
+    /* No real server is set (Vercel, single-file preview, any static host), so the demo API runs in the page.
+       Before this, only the local dev server answered /api/v1, which is why a deployed site said
+       "Couldn't load stations". */
     inline ??= import("../../mock/handler.ts").then((m) => m.createMockApi())
     res = await (await inline)(new Request(`http://mock/api/v1${path}`, init))
   } else {

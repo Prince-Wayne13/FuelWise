@@ -5,6 +5,7 @@ import { CAR_METRES, type LatLng } from "../../shared/contract.ts"
 import { MIN_PHONES } from "../lib/estimate"
 import { CENTRE, slicePath, type Placed } from "../lib/geo"
 import { mayHaveFuel } from "../lib/filters"
+import { IconMinus, IconPlus } from "../components/icons"
 import { Pin, SearchPin, UserDot } from "./pin"
 import type { MapProps } from "./types"
 
@@ -118,8 +119,8 @@ export default function SchematicMap({ stations, selectedId, onSelect, user, pin
         <span aria-hidden="true" className="h-1.5 border-x border-b border-foreground" style={{ width: bar / metresPerPx }} />
       </div>
       <div className="absolute right-3 bottom-20 hidden flex-col border border-foreground bg-card md:flex">
-        <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1)} className="press size-11 border-b border-border text-heading leading-none">+</button>
-        <button type="button" aria-label="Zoom out" onClick={() => zoomBy(-1)} className="press size-11 text-heading leading-none">−</button>
+        <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1)} className="press flex size-11 items-center justify-center border-b border-border"><IconPlus /></button>
+        <button type="button" aria-label="Zoom out" onClick={() => zoomBy(-1)} className="press flex size-11 items-center justify-center"><IconMinus /></button>
       </div>
     </div>
   )

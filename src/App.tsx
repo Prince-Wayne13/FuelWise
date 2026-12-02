@@ -10,13 +10,16 @@ const PAGES = {
   map: { title: "Map", Page: lazy(() => import("./pages/map")) },
   station: { title: "Station", Page: lazy(() => import("./pages/station")) },
   manager: { title: "Post status", Page: lazy(() => import("./pages/manager")) },
+  alerts: { title: "Alerts", Page: lazy(() => import("./pages/alerts")) },
+  me: { title: "You", Page: lazy(() => import("./pages/me")) },
 }
 const NotBuilt = lazy(() => import("./pages/not-built"))
-const LATER: Record<string, string> = { alerts: "Alerts", me: "Your profile" }
 
 /** Review tool only. Not part of the design; add ?clean to the address to hide it. */
 function ReviewBar() {
   const { page, query } = useRoute()
+  /* hidden on the live site; add ?review to the address to bring it back */
+  if (!import.meta.env.DEV && !new URLSearchParams(window.location.search).has("review")) return null
   if (new URLSearchParams(window.location.search).has("clean")) return null
   const state = query.get("state") ?? "ready"
   const to = (p: string, s: string) => go(`#/${p}${s === "ready" ? "" : `?state=${s}`}`)
@@ -25,7 +28,7 @@ function ReviewBar() {
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-b border-border bg-card px-4 py-1">
       <span className="text-small text-muted-foreground">Review:</span>
       <select aria-label="Review screen" className={select} value={page in PAGES ? page : ""} onChange={(e) => to(e.target.value, "ready")}>
-        <option value="">Landing</option><option value="home">Home</option><option value="map">Map</option><option value="station">Station</option><option value="manager">Manager</option>
+        <option value="">Landing</option><option value="home">Home</option><option value="map">Map</option><option value="station">Station</option><option value="manager">Manager</option><option value="alerts">Alerts</option><option value="me">You</option>
       </select>
       <select aria-label="Review state" className={select} value={state} onChange={(e) => to(page, e.target.value)}>
         <option value="ready">Ready</option>{page === "home" ? <option value="calculating">First open</option> : null}
@@ -41,7 +44,7 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo(0, 0)
-    document.title = `${entry?.title ?? "Coming soon"} | Fuelwise`
+    document.title = `${entry?.title ?? "Not found"} | Fuelwise`
   }, [page, id, entry])
 
   return (
@@ -50,7 +53,7 @@ export default function App() {
       <ReviewBar />
       <Shell>
         <Suspense fallback={<div role="status" className="min-h-screen"><span className="sr-only">Loading</span></div>}>
-          {entry ? <entry.Page key={`${page}/${id ?? ""}`} /> : <NotBuilt name={LATER[page] ?? "This page"} />}
+          {entry ? <entry.Page key={`${page}/${id ?? ""}`} /> : <NotBuilt name="That page" />}
         </Suspense>
       </Shell>
     </div>

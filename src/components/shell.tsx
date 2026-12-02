@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 import { refresh, sendReport, useSnapshot } from "../lib/api"
 import { cx } from "../lib/cx"
 import { useRoute } from "../lib/router"
-import { NAV } from "../nav"
+import { NAV, type NavItem } from "../nav"
 import { DidYouGetFuel } from "./dialogs"
 import { Footer } from "./footer"
 import { ToastView, type Toast } from "./toast"
@@ -13,7 +13,7 @@ const Ctx = createContext<Overlays>({ toast: () => {}, askFuel: () => {} })
 export const useOverlays = () => useContext(Ctx)
 
 const Badge = ({ n }: { n: number }) => (
-  <span className="num inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-teal-700 px-1 text-[12px] text-card">
+  <span className="num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-teal-700 px-1 text-[11px] leading-none text-card">
     {n}<span className="sr-only"> nearby stations changed</span>
   </span>
 )
@@ -31,11 +31,15 @@ export function Shell({ children }: { children: ReactNode }) {
   const station = data?.stations.find((s) => s.id === asking) ?? data?.stations[0]
   const isMap = page === "map"
 
-  const bar = (item: { id: string; mobileLabel: string; href: string }) => (
+  const bar = (item: NavItem) => (
     <li key={item.id} className="flex">
       <a href={item.href} aria-current={active === item.id ? "page" : undefined}
-        className={cx("press flex min-h-14 w-full items-center justify-center gap-1 border-t-2 text-small", active === item.id ? "name border-teal-700" : "border-transparent text-muted-foreground")}>
-        {item.mobileLabel}{item.id === "alerts" && changed ? <Badge n={changed} /> : null}
+        className={cx("press flex min-h-14 w-full flex-col items-center justify-center gap-0.5 border-t-2 text-[12px]", active === item.id ? "name border-teal-700 text-foreground" : "border-transparent text-muted-foreground")}>
+        <span className="relative">
+          <item.Icon size={22} />
+          {item.id === "alerts" && changed ? <span className="absolute -top-1.5 -right-3"><Badge n={changed} /></span> : null}
+        </span>
+        {item.mobileLabel}
       </a>
     </li>
   )
@@ -52,16 +56,17 @@ export function Shell({ children }: { children: ReactNode }) {
                 <li key={l.id} className="flex">
                   <a href={l.href} aria-current={active === l.id ? "page" : undefined}
                     className={cx("press strong flex items-center gap-2 border-b-2", active === l.id ? "border-teal-700" : "border-transparent text-muted-foreground")}>
-                    {l.label}{l.id === "alerts" && changed ? <Badge n={changed} /> : null}
+                    <l.Icon />{l.label}{l.id === "alerts" && changed ? <Badge n={changed} /> : null}
                   </a>
                 </li>
               ))}
             </ul>
           </nav>
-          <ul className="ml-auto flex gap-5">
+          <ul className="ml-auto flex gap-1">
             {NAV.actions.map((a) => (
               <li key={a.id} className={a.id === "me" ? "hidden md:block" : ""}>
-                <a href={a.href} aria-current={active === a.id ? "page" : undefined} className="press strong flex min-h-11 items-center text-small">{a.label}</a>
+                <a href={a.href} aria-label={a.label} aria-current={active === a.id ? "page" : undefined}
+                  className={cx("press flex size-11 items-center justify-center rounded-ctl", active === a.id ? "bg-teal-50 text-teal-700" : "")}><a.Icon size={20} /></a>
               </li>
             ))}
           </ul>
@@ -76,7 +81,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {bar(NAV.links[0])}
           {bar(NAV.links[1])}
           <li className="flex">
-            <button type="button" onClick={() => askFuel()} className="press name m-1 flex min-h-12 w-full items-center justify-center rounded-ctl bg-foreground text-small text-card">{NAV.report.label}</button>
+            <button type="button" onClick={() => askFuel()} className="press name m-1 flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-ctl bg-foreground text-[12px] text-card"><NAV.report.Icon size={20} />{NAV.report.label}</button>
           </li>
           {bar(NAV.links[2])}
           {bar(NAV.me)}

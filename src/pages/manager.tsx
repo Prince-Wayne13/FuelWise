@@ -3,7 +3,8 @@ import { FUELS, LIMITS, STATUSES, type FuelType, type Status } from "../../share
 import { ConfirmDialog } from "../components/dialogs"
 import { QueueStrip } from "../components/queue-strip"
 import { useOverlays } from "../components/shell"
-import { Skeleton, StateBlock } from "../components/states"
+import { LoadingBlock } from "../components/loader"
+import { StateBlock } from "../components/states"
 import { Button, Segments, StatusTag } from "../components/ui"
 import { postDelivery, postStatus, setPump, useSnapshot } from "../lib/api"
 import { cx } from "../lib/cx"
@@ -86,7 +87,7 @@ export default function Manager() {
   if (state === "noperm") return <StateBlock title="Managers only" line="Only verified station managers can post status." button="Back to stations" onClick={() => go("#/home")} />
   if (state === "error") return <StateBlock title="Couldn’t load your station" line="Check your connection and try again." button="Try again" onClick={reset} />
   if (state === "empty") return <StateBlock title="No station linked" line="No station is linked to your account yet." button="Check again" onClick={reset} />
-  if (state === "loading" || !data) return <div role="status" className="grow"><h1 className="sr-only">Loading your station</h1><Skeleton className="mx-3 mt-8 h-72" /></div>
+  if (state === "loading" || !data) return <LoadingBlock label="Loading your station" />
   const mine = data.stations.find((s) => s.id === data.managerStationId)
   if (!mine) return <StateBlock title="No station linked" line="No station is linked to your account yet." button="Check again" onClick={reset} />
   return <Console s={mine} />
